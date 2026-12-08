@@ -144,11 +144,60 @@ try {
   assert.match(preview, /雲端更新時間/);
   assert.match(preview, /雲端測試/);
   assert.equal(await page.evaluate(() => localStorage.getItem("ro-survivors.cloud-gist.v1")), "gist-1", "found by listing the account's gists");
+  // 預覽上的按鈕順序：取消、直接匯入（不備份）（危險樣式）、備份並匯入（主要）
+  assert.deepEqual(await page.locator("#npc-options button").allInnerTexts(), ["取消", "直接匯入（不備份）", "備份並匯入"]);
+  const buttonClass = label => page.locator("#npc-options button", { hasText: label }).getAttribute("class");
+  assert.match(await buttonClass("直接匯入（不備份）"), /\bsave-danger\b/);
+  assert.match(await buttonClass("備份並匯入"), /\bprimary\b/);
   await Promise.all([page.waitForEvent("download"), press("備份並匯入")]);
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入')");
   await press("確定");
   const restored = JSON.parse(await page.evaluate(() => localStorage.getItem("ro-survivors.characters.v1")));
   assert.equal(restored[0].name, "雲端測試");
+
+  // 雲端下載：不備份直接匯入。先放一個不同的本機角色，再從雲端下載。
+  const localCharacter = JSON.stringify([{ ...character, id: "local-test", name: "本機角色" }]);
+  const setLocalCharacter = () => page.evaluate(value => localStorage.setItem("ro-survivors.characters.v1", value), localCharacter);
+  const localName = async () => JSON.parse(await page.evaluate(() => localStorage.getItem("ro-survivors.characters.v1")) ?? "[]")[0]?.name;
+  const downloads = [];
+  page.on("download", item => downloads.push(item.suggestedFilename()));
+
+  await setLocalCharacter();
+  await page.click("#save-cloud-download");
+  await page.waitForSelector("#npc-options button:has-text('直接匯入（不備份）')");
+  await press("直接匯入（不備份）");
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('本機進度會被取代且不會備份，確定嗎？')");
+  assert.deepEqual(await page.locator("#npc-options button").allInnerTexts(), ["返回", "直接匯入（不備份）"]);
+  assert.equal(await localName(), "本機角色", "nothing changes before confirming");
+  await press("返回");
+  await page.waitForSelector("#npc-options button:has-text('備份並匯入')");
+  assert.equal(await localName(), "本機角色", "going back leaves local progress alone");
+
+  await press("直接匯入（不備份）");
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('本機進度會被取代且不會備份，確定嗎？')");
+  await press("直接匯入（不備份）");
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入（未下載本機備份）')");
+  await press("確定");
+  await page.waitForTimeout(500);
+  assert.deepEqual(downloads, [], "no backup file is downloaded");
+  assert.equal(await localName(), "雲端測試", "local progress is replaced by the cloud save");
+
+  // 對照：同一個預覽選「備份並匯入」仍然會下載備份
+  await setLocalCharacter();
+  await page.click("#save-cloud-download");
+  await page.waitForSelector("#npc-options button:has-text('備份並匯入')");
+  await Promise.all([page.waitForEvent("download"), press("備份並匯入")]);
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入。')");
+  await press("確定");
+  assert.equal(downloads.length, 1);
+  assert.match(downloads[0], /^ro-survivors-backup-/);
+  assert.equal(await localName(), "雲端測試");
+
+  // 檔案「匯入存檔」不提供不備份的選項
+  await page.setInputFiles("#save-import-file", { name: "save.json", mimeType: "application/json", buffer: Buffer.from(localSave) });
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-options button:has-text('備份並匯入')");
+  assert.deepEqual(await page.locator("#npc-options button").allInnerTexts(), ["取消", "備份並匯入"]);
+  await press("取消");
 
   // 錯誤訊息：限流與無效 token
   failNext = 403;

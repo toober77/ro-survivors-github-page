@@ -157,3 +157,11 @@
     right: auto;
   }
 }
+
+/* 雲端存檔：不備份直接匯入的危險操作按鈕 */
+.ro-btn.save-danger {
+  color: #8a1f1f;
+  border-color: #c77;
+  background: linear-gradient(#fff, #f6dede);
+  box-shadow: 0 2px #d9a9a9, inset 0 1px #fff;
+}

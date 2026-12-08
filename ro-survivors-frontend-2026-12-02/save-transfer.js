@@ -186,24 +186,28 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
   }
 
-  function importSave(save) {
+  function importSave(save, {backup: withBackup = true, title = importTitle()} = {}) {
     if (!isSelecting()) return;
     let backup;
     try {
       const previous = readProgress(localStorage);
-      if (backupUrl) URL.revokeObjectURL(backupUrl);
-      const file = prepareDownload(makeSave(previous), "backup");
-      backupUrl = file.url;
-      backup = file.link;
-      download(backup);
+      if (withBackup) {
+        if (backupUrl) URL.revokeObjectURL(backupUrl);
+        const file = prepareDownload(makeSave(previous), "backup");
+        backupUrl = file.url;
+        backup = file.link;
+        download(backup);
+      }
       replaceProgress(localStorage, previous, save.data);
     } catch (error) {
       console.error("Import save", error);
-      showMessage(importTitle(), translate("No se pudo importar la partida.", "The save could not be imported.", "無法匯入存檔。", "Não foi possível importar o save.", "セーブを読み込めませんでした。"), backup);
+      showMessage(title, translate("No se pudo importar la partida.", "The save could not be imported.", "無法匯入存檔。", "Não foi possível importar o save.", "セーブを読み込めませんでした。"), backup);
       return;
     }
     refresh();
-    showMessage(importTitle(), translate("Partida importada.", "Save imported.", "存檔已匯入。", "Save importado.", "セーブを読み込みました。"), backup);
+    showMessage(title, withBackup
+      ? translate("Partida importada.", "Save imported.", "存檔已匯入。", "Save importado.", "セーブを読み込みました。")
+      : "存檔已匯入（未下載本機備份）。", backup);
   }
 
   function exportSave(save) {
@@ -239,10 +243,18 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
       primary: true,
       run: () => importSave(save),
     });
+    const extra = remote?.extraButtons ?? [];
     dialog(remote?.title ?? (exporting ? exportTitle() : importTitle()), "", [
       {label: translate("Cancelar", "Cancel", "取消", "Cancelar", "キャンセル")},
+      ...extra,
       confirm,
     ]);
+    for (const button of extra) {
+      if (!button.danger) continue;
+      for (const element of document.querySelectorAll("#npc-options button")) {
+        if (element.textContent === button.label) element.classList.add("save-danger");
+      }
+    }
     const body = document.getElementById("npc-text");
     const date = document.createElement("p");
     date.textContent = translate("Fecha del respaldo", "Save date", "存檔時間", "Data do save", "保存日時") +
@@ -477,10 +489,37 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
         if (isSelecting()) showMessage(downloadTitle(), "雲端上的存檔格式不相容或已損壞，無法匯入。");
         return;
       }
-      if (isSelecting()) preview(save, false, {title: downloadTitle(), updatedLabel: "雲端更新時間", updatedAt: remote.updatedAt});
+      previewCloudDownload(save, remote);
     } catch (error) {
       showCloudError(downloadTitle(), error);
     }
+  }
+
+  // 只有「從雲端下載」的預覽提供不備份直接匯入；檔案「匯入存檔」維持一定備份。
+  const noBackupLabel = () => "直接匯入（不備份）";
+
+  function confirmImportWithoutBackup(save, remote) {
+    if (!isSelecting()) return;
+    dialog(downloadTitle(), "", [
+      {label: "返回", run: () => previewCloudDownload(save, remote)},
+      {label: noBackupLabel(), run: () => importSave(save, {backup: false, title: downloadTitle()})},
+    ]);
+    for (const element of document.querySelectorAll("#npc-options button")) {
+      if (element.textContent === noBackupLabel()) element.classList.add("save-danger");
+    }
+    const note = document.createElement("p");
+    note.textContent = "本機進度會被取代且不會備份，確定嗎？";
+    document.getElementById("npc-text").appendChild(note);
+  }
+
+  function previewCloudDownload(save, remote) {
+    if (!isSelecting()) return;
+    preview(save, false, {
+      title: downloadTitle(),
+      updatedLabel: "雲端更新時間",
+      updatedAt: remote.updatedAt,
+      extraButtons: [{label: noBackupLabel(), danger: true, run: () => confirmImportWithoutBackup(save, remote)}],
+    });
   }
 
   function updateLabels() {
