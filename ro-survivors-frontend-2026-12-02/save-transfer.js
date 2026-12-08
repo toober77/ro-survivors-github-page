@@ -1,3 +1,5 @@
+import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";
+
 const format = "ro-survivors-save";
 const version = 1;
 const maxFileBytes = 16 * 1024 * 1024;
@@ -137,6 +139,11 @@ function prepareDownload(save, prefix) {
   return {link, url};
 }
 
+function formatTime(value) {
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) ? time.toLocaleString(document.documentElement.lang) : String(value);
+}
+
 function download(link) {
   const trigger = link.cloneNode();
   trigger.hidden = true;
@@ -148,17 +155,24 @@ function download(link) {
   }
 }
 
-export function installSaveTransfer({translate, dialog, describeCharacter, describeEquipment, refresh, ...rules}) {
+export function installSaveTransfer({translate, dialog, describeCharacter, describeEquipment, refresh, cloud = createCloudSave(), ...rules}) {
   const actions = document.getElementById("save-transfer-actions");
   if (!actions) return;
   const exportButton = document.getElementById("save-export");
   const importButton = document.getElementById("save-import");
   const input = document.getElementById("save-import-file");
+  const uploadButton = document.getElementById("save-cloud-upload");
+  const downloadButton = document.getElementById("save-cloud-download");
+  const settingsButton = document.getElementById("save-cloud-settings");
   const isSelecting = () => !document.getElementById("charselect").classList.contains("hidden");
   const exportTitle = () => translate("Exportar partida", "Export save", "匯出存檔", "Exportar save", "セーブを書き出す");
   const importTitle = () => translate("Importar partida", "Import save", "匯入存檔", "Importar save", "セーブを読み込む");
+  const uploadTitle = () => "上傳到雲端";
+  const downloadTitle = () => "從雲端下載";
+  const settingsTitle = () => "雲端設定";
   const okay = () => translate("Vale", "OK", "確定", "OK", "OK");
   let backupUrl;
+  let cloudBusy = false;
 
   function showMessage(title, message, backup) {
     dialog(title, "", [{label: okay(), primary: true}]);
@@ -207,10 +221,10 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     showMessage(exportTitle(), translate("No se pudo exportar la partida.", "The save could not be exported.", "無法匯出存檔。", "Não foi possível exportar o save.", "セーブを書き出せませんでした。"));
   }
 
-  function preview(save, exporting) {
+  function preview(save, exporting, remote) {
     const characters = save.data[charactersKey];
     const runs = characters.filter(character => save.data[runPrefix + character.id]).length;
-    const confirm = exporting ? {
+    const confirm = remote?.confirm ?? (exporting ? {
       label: translate("Descargar JSON", "Download JSON", "下載 JSON", "Baixar JSON", "JSON をダウンロード"),
       primary: true,
       run: () => {
@@ -224,16 +238,21 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
       label: translate("Respaldar e importar", "Back up and import", "備份並匯入", "Fazer backup e importar", "バックアップして読み込む"),
       primary: true,
       run: () => importSave(save),
-    };
-    dialog(exporting ? exportTitle() : importTitle(), "", [
+    });
+    dialog(remote?.title ?? (exporting ? exportTitle() : importTitle()), "", [
       {label: translate("Cancelar", "Cancel", "取消", "Cancelar", "キャンセル")},
       confirm,
     ]);
     const body = document.getElementById("npc-text");
     const date = document.createElement("p");
     date.textContent = translate("Fecha del respaldo", "Save date", "存檔時間", "Data do save", "保存日時") +
-      " · " + new Date(save.exportedAt).toLocaleString(document.documentElement.lang);
+      " · " + formatTime(save.exportedAt);
     body.appendChild(date);
+    if (remote?.updatedAt) {
+      const updated = document.createElement("p");
+      updated.textContent = `${remote.updatedLabel} · ${formatTime(remote.updatedAt)}`;
+      body.appendChild(updated);
+    }
     const count = document.createElement("p");
     const counts = [
       [translate("Personajes", "Characters", "角色", "Personagens", "キャラクター"), characters.length],
@@ -241,6 +260,11 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     ];
     count.textContent = counts.map(([label, total]) => `${label} ${total}`).join(" · ");
     body.appendChild(count);
+    for (const text of remote?.notes ?? []) {
+      const note = document.createElement("p");
+      note.textContent = text;
+      body.appendChild(note);
+    }
 
     const sorted = [...characters].sort((left, right) => left.slot - right.slot);
     if (exporting) {
@@ -301,9 +325,170 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     body.appendChild(note);
   }
 
+  // ---- GitHub Gist 雲端存檔：內容與匯出存檔相同，下載後走同一個預覽、備份並匯入流程 ----
+  const needsSettings = new Set(["no-token", "bad-token", "unauthorized", "forbidden"]);
+
+  function setCloudDisabled(disabled) {
+    for (const button of [uploadButton, downloadButton, settingsButton]) button.disabled = disabled;
+  }
+
+  async function withCloud(task) {
+    if (cloudBusy) return;
+    cloudBusy = true;
+    setCloudDisabled(true);
+    try {
+      await task();
+    } finally {
+      cloudBusy = false;
+      setCloudDisabled(false);
+    }
+  }
+
+  function showCloudError(title, error) {
+    console.error("Cloud save", error);
+    if (!isSelecting()) return;
+    const message = error instanceof CloudError ? error.message : cloudMessages.failed;
+    if (error instanceof CloudError && needsSettings.has(error.code)) {
+      dialog(title, "", [{label: okay()}, {label: settingsTitle(), primary: true, run: () => openSettings()}]);
+      const note = document.createElement("p");
+      note.textContent = message;
+      document.getElementById("npc-text").appendChild(note);
+      return;
+    }
+    showMessage(title, message);
+  }
+
+  function openSettings(notice) {
+    if (!isSelecting()) return;
+    const token = cloud.getToken();
+    const buttons = [{label: translate("Cancelar", "Cancel", "取消", "Cancelar", "キャンセル")}];
+    if (token) {
+      buttons.push({
+        label: "清除 token",
+        run: () => {
+          try {
+            cloud.clearToken();
+            showMessage(settingsTitle(), "已清除這台裝置上的 token。雲端上的存檔不會被刪除。");
+          } catch (error) {
+            showCloudError(settingsTitle(), error);
+          }
+        },
+      });
+    }
+    buttons.push({
+      label: "儲存並測試",
+      primary: true,
+      run: () => {
+        const value = document.getElementById("cloud-token-input")?.value.trim();
+        if (value) void withCloud(() => saveToken(value));
+      },
+    });
+    dialog(settingsTitle(), "", buttons);
+    const body = document.getElementById("npc-text");
+    const add = (tag, text, parent = body) => {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      parent.appendChild(element);
+      return element;
+    };
+    if (notice) add("p", notice);
+    add("p", "把存檔放到你自己的 GitHub Gist，換電腦或手機時只要貼上同一組 token 就能下載。");
+    const steps = document.createElement("ol");
+    add("li", "開啟下方連結，登入 GitHub 後建立 token（classic token，只勾選 gist 權限）。", steps);
+    add("li", "也可以使用 fine-grained token，並把 Gists 權限設為 Read and write。", steps);
+    add("li", "複製 token，貼到下方欄位，按「儲存並測試」。", steps);
+    body.appendChild(steps);
+    const link = add("a", "建立 GitHub token（只需 gist 權限）");
+    link.href = tokenHelpUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const label = document.createElement("label");
+    label.className = "field";
+    label.append("GitHub token ");
+    const field = document.createElement("input");
+    field.id = "cloud-token-input";
+    field.type = "password";
+    field.autocomplete = "off";
+    field.spellcheck = false;
+    field.placeholder = token ? "已設定；貼上新的 token 可更換" : "貼上 token";
+    label.appendChild(field);
+    body.appendChild(label);
+    add("p", token ? `目前狀態：已設定 token（結尾 …${token.slice(-4)}）` : "目前狀態：尚未設定 token");
+    add("p", "Token 只會存在這台裝置的瀏覽器裡，能使用這台裝置的人也能使用它，請不要在公用電腦設定；用完可按「清除 token」。雲端存檔是 secret Gist，不會公開列出，但知道網址的人看得到，請不要分享網址。");
+    setTimeout(() => field.focus(), 50);
+  }
+
+  async function saveToken(value) {
+    try {
+      const found = await cloud.verify(value);
+      cloud.setToken(value);
+      showMessage(settingsTitle(), found
+        ? `Token 已儲存。雲端已有存檔（更新於 ${formatTime(found.updatedAt)}），可以直接按「從雲端下載」。`
+        : "Token 已儲存。雲端還沒有存檔，第一次按「上傳到雲端」時會建立一個私人 Gist。");
+    } catch (error) {
+      showCloudError(settingsTitle(), error);
+    }
+  }
+
+  async function uploadNow(save) {
+    try {
+      const result = await cloud.upload(JSON.stringify(save, null, 2));
+      if (isSelecting()) {
+        showMessage(uploadTitle(), `${result.created ? "已建立雲端存檔" : "已更新雲端存檔"}。更新時間 ${formatTime(result.updatedAt)}`);
+      }
+    } catch (error) {
+      showCloudError(uploadTitle(), error);
+    }
+  }
+
+  async function startUpload() {
+    if (!cloud.getToken()) return openSettings(cloudMessages["no-token"]);
+    try {
+      const save = makeSave(readProgress(localStorage));
+      const remote = await cloud.status();
+      if (!isSelecting()) return;
+      const empty = !save.data[charactersKey].length;
+      preview(save, true, {
+        title: uploadTitle(),
+        confirm: {label: uploadTitle(), primary: true, run: () => void withCloud(() => uploadNow(save))},
+        updatedLabel: "雲端目前存檔時間",
+        updatedAt: remote?.updatedAt,
+        notes: [
+          remote
+            ? "雲端已有存檔，上傳後會取代雲端目前的內容（Gist 會保留歷史版本，必要時可在 Gist 頁面找回）。"
+            : "雲端還沒有存檔，上傳後會建立一個私人（secret）Gist。",
+          ...(empty && remote ? ["注意：這個瀏覽器目前沒有任何角色，上傳會讓雲端存檔變成空的！"] : []),
+        ],
+      });
+    } catch (error) {
+      showCloudError(uploadTitle(), error);
+    }
+  }
+
+  async function startDownload() {
+    if (!cloud.getToken()) return openSettings(cloudMessages["no-token"]);
+    try {
+      const remote = await cloud.download();
+      let save;
+      try {
+        save = readSave(remote.text, rules);
+      } catch (error) {
+        console.error("Read cloud save", error);
+        if (isSelecting()) showMessage(downloadTitle(), "雲端上的存檔格式不相容或已損壞，無法匯入。");
+        return;
+      }
+      if (isSelecting()) preview(save, false, {title: downloadTitle(), updatedLabel: "雲端更新時間", updatedAt: remote.updatedAt});
+    } catch (error) {
+      showCloudError(downloadTitle(), error);
+    }
+  }
+
   function updateLabels() {
     exportButton.textContent = exportTitle();
     importButton.textContent = importTitle();
+    uploadButton.textContent = uploadTitle();
+    downloadButton.textContent = downloadTitle();
+    settingsButton.textContent = settingsTitle();
   }
 
   updateLabels();
@@ -317,6 +502,9 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
   };
   importButton.onclick = () => input.click();
+  uploadButton.onclick = () => void withCloud(startUpload);
+  downloadButton.onclick = () => void withCloud(startDownload);
+  settingsButton.onclick = () => openSettings();
   input.onchange = async () => {
     const file = input.files[0];
     input.value = "";

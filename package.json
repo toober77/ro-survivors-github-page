@@ -14,6 +14,7 @@
     "test:update": "node --test tests/standalone-update.test.mjs && node tests/standalone-update-browser.mjs",
     "build:realtime": "node scripts/build-realtime-client.mjs",
     "test:talents": "node tests/talent-reachability.mjs",
+    "test:cloud": "node --test tests/save-cloud.test.mjs && node tests/save-cloud-browser.mjs",
     "test:tower": "node tests/standalone-tower-browser.mjs",
     "test:splash": "node --test tests/standalone-news.test.mjs && node tests/splash-news-browser.mjs",
     "precache": "python3 scripts/update-precache.py",

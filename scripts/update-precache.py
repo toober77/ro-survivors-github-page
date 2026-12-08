@@ -59,6 +59,7 @@ def main():
         'standalone-pyramid.js',
         'standalone-stage-state.js',
         'standalone-falcon.js',
+        'save-cloud.js',
     ):
         if name not in paths:
             paths.append(name)
