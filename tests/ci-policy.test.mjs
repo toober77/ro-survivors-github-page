@@ -5,7 +5,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync,spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {ciPolicy as decidePolicy,pullRequestFiles,UPSTREAM_REPOSITORY} from "../scripts/ci-policy.mjs";
+import {ciPolicy as decidePolicy,ciRouting,pullRequestFiles,UPSTREAM_REPOSITORY} from "../scripts/ci-policy.mjs";
+import {ciValidate,UNRELEASED_MAINTENANCE} from "../scripts/ci-validate.mjs";
+import {actionsContext} from "../scripts/actions-context.mjs";
 
 // Existing publication fixtures assume a confirmed game-content change.
 const ciPolicy=input=>decidePolicy({gameChanged:true,...input});
@@ -89,11 +91,9 @@ test("a depth-two PR checkout detects earlier documentation commits, renames and
     const changedFiles=pullRequestFiles(checkout);
     assert.deepEqual(changedFiles,["README.md","docs/guide with\na newline.md","docs/old.md"]);
     const output=join(checkout,"outputs");
-    const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/ci-policy.mjs",import.meta.url))],{
-      cwd:checkout,encoding:"utf8",env:{...process.env,GITHUB_OUTPUT:output,RO_CI_REPOSITORY:UPSTREAM_REPOSITORY,RO_CI_EVENT_NAME:"pull_request",RO_CI_REF:"refs/pull/12/merge"},
-    });
+    const result=runScript("ci-validate.mjs",{cwd:checkout,output,eventName:"pull_request",ref:"refs/pull/12/merge",baseRef:"dev"});
     assert.equal(result.status,0,result.stderr);
-    assert.equal(readFileSync(output,"utf8"),"full_tests=false\ndeploy=false\n");
+    assert.equal(readFileSync(output,"utf8"),"full_tests=false\ndeploy=false\ngame_changed=\n");
   });
 });
 
@@ -190,40 +190,89 @@ test("branch identity is portable and upstream matching is case-insensitive but 
   assert.deepEqual(ciPolicy({repository:UPSTREAM_REPOSITORY,eventName:"workflow_dispatch",ref:"refs/heads/feature"}),{fullTests:true,deploy:false});
 });
 
-test("the runner writes lowercase boolean outputs consumed by the workflow",()=>{
-  const directory=mkdtempSync(join(tmpdir(),"ro-ci-policy-"));
-  try{
-    const output=join(directory,"outputs");
-    const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/ci-policy.mjs",import.meta.url))],{
-      encoding:"utf8",env:{...process.env,GITHUB_OUTPUT:output,RO_CI_REPOSITORY:"irons163/ro-survivors-github-page",RO_CI_EVENT_NAME:"push",RO_CI_REF:"refs/heads/published",RO_CI_DEFAULT_BRANCH:"main",RO_CI_GAME_CHANGED:"true"},
-    });
-    assert.equal(result.status,0,result.stderr);
-    assert.equal(readFileSync(output,"utf8"),"full_tests=false\ndeploy=true\n");
-  }finally{rmSync(directory,{recursive:true,force:true});}
+// Run a script the way a workflow step does: GitHub's environment variables
+// and event payload are the only inputs.
+function runScript(script,{cwd,output,repository=UPSTREAM_REPOSITORY,eventName,ref,baseRef="",event={}}){
+  const eventPath=join(cwd,"event.json");
+  writeFileSync(eventPath,JSON.stringify({repository:{default_branch:"main",fork:false},...event}));
+  return spawnSync(process.execPath,[fileURLToPath(new URL(`../scripts/${script}`,import.meta.url))],{
+    cwd,encoding:"utf8",
+    env:{...process.env,GITHUB_OUTPUT:output,GITHUB_EVENT_PATH:eventPath,GITHUB_REPOSITORY:repository,GITHUB_EVENT_NAME:eventName,GITHUB_REF:ref,GITHUB_BASE_REF:baseRef,GITHUB_SHA:"a".repeat(40)},
+  });
+}
+
+const context=(input)=>({repository:UPSTREAM_REPOSITORY,ref:"refs/heads/main",baseRef:"",defaultBranch:"main",sha:"a".repeat(40),inputs:{},...input});
+const never=()=>assert.fail("not expected for this run");
+
+test("routing keeps each job and check on the same runs as before the workflow was thinned",()=>{
+  const route=input=>ciRouting(context(input));
+  // Validate: PRs, manual runs, and pushes to a publication branch.
+  assert.equal(route({eventName:"pull_request",ref:"refs/pull/3/merge"}).validate,true);
+  assert.equal(route({eventName:"workflow_dispatch",ref:"refs/heads/feature"}).validate,true);
+  for(const [repository,ref,validate] of [[UPSTREAM_REPOSITORY,"refs/heads/main",true],[UPSTREAM_REPOSITORY,"refs/heads/dev",true],[UPSTREAM_REPOSITORY,"refs/heads/published",false],[UPSTREAM_REPOSITORY,"refs/heads/feature",false],["a/fork","refs/heads/main",true],["a/fork","refs/heads/published",true],["a/fork","refs/heads/dev",false],["a/fork","refs/heads/codex/sync-validation",false]]){
+    assert.equal(route({repository,eventName:"push",ref}).validate,validate,`${repository} ${ref}`);
+  }
+  assert.equal(route({repository:"a/fork",eventName:"push",ref:"refs/heads/release",defaultBranch:"release"}).validate,true);
+  // Content comparison: non-PR runs on a publication branch.
+  assert.equal(route({eventName:"push",ref:"refs/heads/dev"}).compareContent,true);
+  assert.equal(route({eventName:"workflow_dispatch",ref:"refs/heads/feature"}).compareContent,false);
+  assert.equal(route({eventName:"pull_request",ref:"refs/pull/3/merge"}).compareContent,false);
+  // Maintenance PRs into main or published must keep the live game.
+  for(const [baseRef,repository,requireLive] of [["main",UPSTREAM_REPOSITORY,true],["published",UPSTREAM_REPOSITORY,true],["dev",UPSTREAM_REPOSITORY,false],["main","a/fork",false]]){
+    assert.equal(route({repository,eventName:"pull_request",ref:"refs/pull/3/merge",baseRef}).requireLive,requireLive,`${repository} ${baseRef}`);
+  }
+  // Releases: manual upstream runs from main or dev only.
+  for(const [repository,eventName,ref,release] of [[UPSTREAM_REPOSITORY,"workflow_dispatch","refs/heads/main",true],[UPSTREAM_REPOSITORY,"workflow_dispatch","refs/heads/dev",true],[UPSTREAM_REPOSITORY,"push","refs/heads/dev",false],[UPSTREAM_REPOSITORY,"workflow_dispatch","refs/heads/feature",false],["a/fork","workflow_dispatch","refs/heads/main",false]]){
+    const routing=route({repository,eventName,ref});
+    assert.equal(routing.release,release,`${repository} ${eventName} ${ref}`);
+    assert.equal(routing.releaseCheck,release);
+  }
 });
 
-test("the workflow environment enables fast mode only for an explicit manual request",()=>{
-  const directory=mkdtempSync(join(tmpdir(),"ro-ci-fast-"));
-  try{
-    for(const [eventName,input,fullTests] of [["workflow_dispatch","true",false],["workflow_dispatch","false",true],["push","true",true]]){
-      const output=join(directory,`${eventName}-${input}`);
-      const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/ci-policy.mjs",import.meta.url))],{
-        encoding:"utf8",env:{...process.env,GITHUB_OUTPUT:output,RO_CI_REPOSITORY:UPSTREAM_REPOSITORY,RO_CI_EVENT_NAME:eventName,RO_CI_REF:"refs/heads/main",RO_CI_DEFAULT_BRANCH:"main",RO_CI_GAME_CHANGED:"true",RO_CI_SKIP_FULL_TESTS:input},
-      });
-      assert.equal(result.status,0,result.stderr);
-      assert.equal(readFileSync(output,"utf8"),`full_tests=${fullTests}\ndeploy=${eventName==="workflow_dispatch"}\n`);
-    }
-  }finally{rmSync(directory,{recursive:true,force:true});}
+test("Validate compares content before choosing tests and deployment",async()=>{
+  for(const changed of [true,false]){
+    const result=await ciValidate(context({eventName:"workflow_dispatch"}),{content:async()=>({changed,reason:"test",previousSha:null}),readiness:async()=>[{branch:"main"}],changedFiles:never});
+    assert.deepEqual([result.fullTests,result.deploy,result.gameChanged],[changed,changed,changed]);
+  }
+  const fork=await ciValidate(context({repository:"a/fork",eventName:"push",ref:"refs/heads/published"}),{content:async()=>({changed:true,reason:"test"}),readiness:never,changedFiles:never});
+  assert.deepEqual([fork.fullTests,fork.deploy],[false,true]);
 });
 
-test("the runner blocks both full tests and publication when the content gate reports unchanged",()=>{
-  const directory=mkdtempSync(join(tmpdir(),"ro-ci-unchanged-"));
+test("Validate leaves the game unknown, and deployment off, when no comparison applies",async()=>{
+  const result=await ciValidate(context({eventName:"workflow_dispatch",ref:"refs/heads/feature"}),{content:never,readiness:never,changedFiles:never});
+  assert.deepEqual([result.fullTests,result.deploy,result.gameChanged],[true,false,null]);
+});
+
+test("Validate stops on a failed comparison, unreleased maintenance, or a release that cannot fast-forward",async()=>{
+  await assert.rejects(ciValidate(context({eventName:"push"}),{content:async()=>{throw new Error("HTTP 502");},readiness:never,changedFiles:never}),/Game content comparison failed; deployment blocked: HTTP 502/);
+  await assert.rejects(ciValidate(context({eventName:"pull_request",ref:"refs/pull/3/merge",baseRef:"main"}),{content:async()=>({changed:true}),readiness:never,changedFiles:()=>["README.md"]}),new RegExp(UNRELEASED_MAINTENANCE));
+  const live=await ciValidate(context({eventName:"pull_request",ref:"refs/pull/3/merge",baseRef:"main"}),{content:async()=>({changed:false}),readiness:never,changedFiles:()=>["README.md"]});
+  assert.deepEqual([live.fullTests,live.deploy],[false,false]);
+  await assert.rejects(ciValidate(context({eventName:"workflow_dispatch",ref:"refs/heads/dev"}),{content:async()=>({changed:true}),readiness:async()=>{throw new Error("main 有發布版本以外的提交");},changedFiles:never}),/main 有發布版本以外的提交/);
+});
+
+test("only an explicit manual fast-deployment input skips full tests",async()=>{
+  for(const [eventName,value,fullTests] of [["workflow_dispatch","true",false],["workflow_dispatch",true,false],["workflow_dispatch","false",true],["push","true",true]]){
+    const result=await ciValidate(context({eventName,inputs:{skip_full_tests:value}}),{content:async()=>({changed:true}),readiness:async()=>[],changedFiles:never});
+    assert.equal(result.fullTests,fullTests,`${eventName} ${value}`);
+  }
+});
+
+test("the runners read GitHub's environment and event payload and write lowercase outputs",()=>{
+  const directory=mkdtempSync(join(tmpdir(),"ro-ci-runner-"));
   try{
-    const output=join(directory,"outputs");
-    const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/ci-policy.mjs",import.meta.url))],{
-      encoding:"utf8",env:{...process.env,GITHUB_OUTPUT:output,RO_CI_REPOSITORY:UPSTREAM_REPOSITORY,RO_CI_EVENT_NAME:"push",RO_CI_REF:"refs/heads/main",RO_CI_GAME_CHANGED:"false"},
-    });
-    assert.equal(result.status,0,result.stderr);
-    assert.equal(readFileSync(output,"utf8"),"full_tests=false\ndeploy=false\n");
+    const route=join(directory,"route");
+    const routed=runScript("ci-policy.mjs",{cwd:directory,output:route,eventName:"workflow_dispatch",ref:"refs/heads/dev"});
+    assert.equal(routed.status,0,routed.stderr);
+    assert.equal(readFileSync(route,"utf8"),"validate=true\nrelease=true\n");
+    const skipped=join(directory,"skipped");
+    const fork=runScript("ci-policy.mjs",{cwd:directory,output:skipped,repository:"a/fork",eventName:"push",ref:"refs/heads/feature"});
+    assert.equal(fork.status,0,fork.stderr);
+    assert.equal(readFileSync(skipped,"utf8"),"validate=false\nrelease=false\n");
+    const eventPath=join(directory,"event.json");
+    writeFileSync(eventPath,JSON.stringify({repository:{default_branch:"release",fork:true},inputs:{skip_full_tests:"true"},pull_request:{base:{ref:"main"}}}));
+    assert.deepEqual(actionsContext({GITHUB_EVENT_PATH:eventPath,GITHUB_REPOSITORY:"a/fork",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REF:"refs/heads/release",GITHUB_SHA:"b"}),
+      {repository:"a/fork",eventName:"workflow_dispatch",ref:"refs/heads/release",sha:"b",baseRef:"main",defaultBranch:"release",fork:true,inputs:{skip_full_tests:"true"}});
+    assert.equal(actionsContext({GITHUB_EVENT_PATH:join(directory,"missing.json")}).defaultBranch,"main");
   }finally{rmSync(directory,{recursive:true,force:true});}
 });

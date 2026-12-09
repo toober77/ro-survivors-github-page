@@ -1,7 +1,4 @@
 import {execFileSync,spawnSync} from "node:child_process";
-import {appendFileSync} from "node:fs";
-import {fileURLToPath} from "node:url";
-import {resolve} from "node:path";
 import {UPSTREAM_REPOSITORY} from "./ci-policy.mjs";
 
 export const UPSTREAM_URL=`https://github.com/${UPSTREAM_REPOSITORY}.git`;
@@ -92,23 +89,4 @@ export async function githubMergeUpstream(repository,branch,request=github){
   }
   const head=await request("GET",`/repos/${repository}/git/ref/heads/${branch}`);
   return {sha:head.ok?head.data?.object?.sha??null:null};
-}
-
-if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{
-    const repository=process.env.GITHUB_REPOSITORY??"";
-    const result=await syncRelease({
-      branch:process.env.RO_SYNC_BRANCH,
-      defaultBranch:process.env.RO_DEFAULT_BRANCH,
-      mergeUpstream:branch=>githubMergeUpstream(repository,branch),
-    });
-    console.log(result.reason);
-    if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,`updated=${result.updated}\n`);
-  }catch(error){
-    console.error(error.message);
-    if(process.env.GITHUB_OUTPUT && error.needsPlayer)appendFileSync(process.env.GITHUB_OUTPUT,"needs_player=true\n");
-    const followUp=error.needsPlayer?"\n\n同一個正式版只會通知這一次；排程會安靜等待，直到你更新自己的分支或上游發布新版本。":"";
-    if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,`### Auto Sync 沒有完成\n\n${error.message}${followUp}\n`);
-    process.exitCode=1;
-  }
 }

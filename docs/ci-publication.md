@@ -43,13 +43,30 @@ fork 的 `main` 有 Push（包括按 Sync fork）時，遊戲內容有變就會�
 
 ### 舊 fork 的過渡
 
-舊版 Auto Sync 存在 fork 自己的 `main` 上，主專案無法遠端更新。過渡期間：
+舊版 Auto Sync 存在 fork 自己的 `main` 上，主專案無法遠端更新。排程也寫在同一個檔案裡，所以舊 fork 仍是每 6 小時檢查一次，按 **Sync fork → Update branch** 後才會改成每 20 分鐘。過渡期間：
 
-- 主專案持續更新 `published`，舊版 Auto Sync 照常同步。
+- 主專案持續更新 `published`。正式版沒有改到 `.github/workflows` 時，舊版 Auto Sync 照常同步。
+- 正式版改到 `.github/workflows` 時，舊版 Auto Sync 推送 `published` 會被 GitHub 拒絕，紀錄顯示 `refusing to allow a GitHub App to create or update workflow ... without workflows permission`。舊版沒有「只通知一次」的機制，之後每次排程都會失敗並寄通知，直到按一次 **Sync fork → Update branch**。
 - 下游的 `published` 仍可部署。已在 github-pages 環境允許 `published` 的 fork 照常運作。
 - 環境只允許 `main` 的舊 fork 仍會失敗，直到按一次 **Sync fork → Update branch** 拿到新版 Auto Sync。
 
 更新後改由 `main` 部署；自己 fork 的 `published` 分支停止更新，可以保留或刪除。
+
+## 維護 CI：判斷放在 scripts/，不要改 workflow 檔
+
+GitHub 不允許 workflow 的內建權杖推送改到 `.github/workflows/` 的提交。只要正式版改到這個資料夾，每個 fork 的 Auto Sync 都會停下，要擁有者自己按一次 **Sync fork → Update branch**。所以 `auto-sync.yml` 和 `pages.yml` 只保留 GitHub 規定必須寫在 workflow 檔裡的部分：觸發條件與排程、權限、`concurrency`、job 之間的 `needs`、`environment`、`uses:` 動作。其餘判斷都在腳本裡，改了會照常同步到下游：
+
+| 腳本 | 負責 |
+|---|---|
+| `scripts/ci-policy.mjs` | 哪些 job 要跑（`ciRouting`）、要不要完整測試與部署（`ciPolicy`） |
+| `scripts/ci-validate.mjs` | Validate 的內容比對、維護 PR 檢查、發布前快轉檢查，輸出 `full_tests`、`deploy`、`game_changed` |
+| `scripts/stage-pages.mjs` | 把遊戲資料夾（`GAME_DIRECTORY`）複製到 Pages 暫存區，並填入 `sw.js` 的快取版本 |
+| `scripts/precache.py` | 依實際檔案計算 `sw.js` 的 `SHELL`、`ASSETS`、`PRECACHE`；本機伺服器與部署共用，改它也會觸發重新發布 |
+| `scripts/auto-sync.mjs` | Auto Sync 的 `plan`、`waiting`、`sync`、`finish` 四個步驟，彼此用 `RUNNER_TEMP` 裡的狀態檔傳遞 |
+
+腳本自己從 `GITHUB_*` 環境變數與事件內容（`GITHUB_EVENT_PATH`）讀取儲存庫、事件、分支、預設分支與手動輸入，workflow 不另外傳參數。新增判斷時改腳本並加測試；`tests/workflow-files.test.mjs` 會擋下多行 `run:`、寫死的分支或儲存庫名稱，以及寫在 workflow 裡的遊戲資料夾名稱。
+
+真的必須改 workflow 檔時（換排程、加權限、加 job、換 `uses:` 動作），盡量集中在同一次發布，並在公告提醒下游按一次 **Sync fork**。
 
 ## 部署與同步問題排除
 
@@ -57,7 +74,7 @@ fork 的 `main` 有 Push（包括按 Sync fork）時，遊戲內容有變就會�
 
 確認自己的 fork 已啟用 Actions，並在 **Actions → Auto Sync → Run workflow** 從預設分支 `main` 執行。從其他分支執行是驗證模式，不會部署正式網站。
 
-GitHub 預設停用新 fork 的排程工作流程，因此第一次需要手動啟用 Auto Sync；啟用後約每 20 分鐘會自動檢查，排程可能延遲。沒有新版本時只比對 commit 編號，不會下載整個儲存庫。[GitHub 工作流程啟用說明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+GitHub 預設停用新 fork 的排程工作流程，因此第一次需要手動啟用 Auto Sync；啟用後約每 20 分鐘會自動檢查，排程可能延遲。沒有新版本時只抓同步腳本（不到 1 MB）比對 commit 編號，不會下載整個儲存庫。[GitHub 工作流程啟用說明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
 
 ### 部署分支不允許發布
 

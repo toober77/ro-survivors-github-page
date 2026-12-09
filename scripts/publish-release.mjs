@@ -3,6 +3,7 @@ import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 import {contentPlan,githubGet,localGameTree} from "./game-content.mjs";
 import {LEGACY_RELEASE_BRANCH,UPSTREAM_REPOSITORY} from "./ci-policy.mjs";
+import {actionsContext} from "./actions-context.mjs";
 
 // The default branch is the release forks copy and sync. The legacy branch
 // mirrors it for older downstream Auto Sync copies until they update once.
@@ -66,15 +67,10 @@ async function githubWrite(method,path,body){
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
+    const context=actionsContext();
     const sha=execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim();
-    if(sha!==process.env.GITHUB_SHA)throw new Error("Checkout does not match the validated workflow revision");
-    const input={get:githubGet,repository:process.env.GITHUB_REPOSITORY??"",sha,defaultBranch:process.env.RO_CI_DEFAULT_BRANCH??"main"};
-    if(process.argv.includes("--check")){
-      const updates=await releaseReadiness(input);
-      console.log(`Release can fast-forward: ${updates.map(update=>update.branch).join(", ")||"already current"}.`);
-    }else{
-      const result=await publishRelease({...input,write:githubWrite,entries:localGameTree()});
-      console.log(`Published release ${result.sha}; updated ${result.branches.join(", ")||"nothing"}.`);
-    }
+    if(sha!==context.sha)throw new Error("Checkout does not match the validated workflow revision");
+    const result=await publishRelease({get:githubGet,write:githubWrite,repository:context.repository,sha,defaultBranch:context.defaultBranch,entries:localGameTree()});
+    console.log(`Published release ${result.sha}; updated ${result.branches.join(", ")||"nothing"}.`);
   }catch(error){console.error(error.message);process.exitCode=1;}
 }

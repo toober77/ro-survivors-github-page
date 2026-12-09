@@ -1,26 +1,28 @@
 import {createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
-import {appendFileSync} from "node:fs";
-import {fileURLToPath} from "node:url";
-import {resolve} from "node:path";
 
 export const GAME_DIRECTORY="ro-survivors-frontend-2026-12-02";
+// Staging fills in sw.js from this script, so changing it changes the published site.
+export const PUBLISHED_BUILD_INPUTS=["scripts/precache.py"];
 
-// Match the files staged by pages.yml, including removals and renamed assets.
+// Match the files staged by stage-pages.mjs, including removals and renamed assets.
 export function gameFingerprint(entries){
   if(!Array.isArray(entries))throw new Error("Missing game tree");
   const files=[];
+  let gameFiles=0;
   const seen=new Set();
   for(const entry of entries){
     if(typeof entry.path!=="string")throw new Error("Invalid tree path");
-    if(!entry.path.startsWith(`${GAME_DIRECTORY}/`) || entry.path.startsWith(`${GAME_DIRECTORY}/backup-info/`) || entry.type==="tree")continue;
+    const game=entry.path.startsWith(`${GAME_DIRECTORY}/`) && !entry.path.startsWith(`${GAME_DIRECTORY}/backup-info/`);
+    if((!game && !PUBLISHED_BUILD_INPUTS.includes(entry.path)) || entry.type==="tree")continue;
     if(entry.type!=="blob" || !["100644","100755","120000"].includes(entry.mode) || !/^[a-f0-9]{40}$/.test(entry.sha))throw new Error("Unsupported published game entry");
     if(seen.has(entry.path))throw new Error("Duplicate game path");
     seen.add(entry.path);
+    if(game)gameFiles++;
     // Executable bits do not change static HTTP content; symlinks do.
     files.push([entry.path,entry.mode==="120000"?"symlink":"file",entry.sha]);
   }
-  if(!files.length)throw new Error("Published game tree is empty");
+  if(!gameFiles)throw new Error("Published game tree is empty");
   files.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
   return createHash("sha256").update(JSON.stringify(files)).digest("hex");
 }
@@ -77,17 +79,4 @@ export async function githubGet(path){
     throw error;
   }
   return response.json();
-}
-
-if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{
-    const branch=process.env.RO_CI_ALL_PAGE_REFS==="true"?null:process.env.RO_CI_DEFAULT_BRANCH??"main";
-    const plan=await contentPlan({get:githubGet,repository:process.env.GITHUB_REPOSITORY??"",branch,entries:localGameTree()});
-    if(process.argv.includes("--require-live") && plan.changed)throw new Error("送到 main 的更新不能包含尚未上線的遊戲內容；遊戲變更請改送 dev，再從 dev 發布。");
-    console.log(`Game publication: ${plan.reason}; deploy=${plan.changed}. Baseline: ${plan.previousSha??"none"}.`);
-    if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,`changed=${plan.changed}\n`);
-  }catch(error){
-    console.error(`Game content comparison failed; deployment blocked: ${error.message}`);
-    process.exitCode=1;
-  }
 }

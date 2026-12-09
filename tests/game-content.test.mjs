@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {mkdirSync,mkdtempSync,readdirSync,readFileSync,readlinkSync,symlinkSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
+import {stagePages} from "../scripts/stage-pages.mjs";
 import {GAME_DIRECTORY,gameFingerprint,localGameTree,lastSuccessfulDeployment,contentPlan} from "../scripts/game-content.mjs";
 
 const a="a".repeat(40),b="b".repeat(40),c="c".repeat(40);
@@ -25,6 +26,13 @@ test("game byte changes, additions, deletions and renames all change the fingerp
     base.slice(0,1),
     [blob(`${GAME_DIRECTORY}/renamed.html`),...base.slice(1)],
   ])assert.notEqual(gameFingerprint(changed),gameFingerprint(base));
+});
+
+test("the script that fills in sw.js at staging is part of the published content",()=>{
+  const generator=[...base,blob("scripts/precache.py")];
+  assert.notEqual(gameFingerprint(generator),gameFingerprint(base));
+  assert.notEqual(gameFingerprint([...base,blob("scripts/precache.py",b)]),gameFingerprint(generator));
+  assert.throws(()=>gameFingerprint([blob("scripts/precache.py")]),/empty/);
 });
 
 test("executable permissions are ignored but file versus symlink behavior is preserved",()=>{
@@ -121,5 +129,34 @@ test("the local Git tree and GitHub tree representations produce the same finger
     git("add",".");git("commit","-m","Game change");
     assert.notEqual(gameFingerprint(localGameTree(directory)),fingerprint);
     assert.equal(gameFingerprint(before.map(e=>({...e,size:123,url:"unused"}))),fingerprint);
+  }finally{rmSync(directory,{recursive:true,force:true});}
+});
+
+test("the staged site holds exactly the files the content fingerprint covers",()=>{
+  const directory=mkdtempSync(join(tmpdir(),"ro-stage-pages-"));
+  try{
+    const game=join(directory,GAME_DIRECTORY);
+    for(const path of ["assets","backup-info","nested/backup-info"])mkdirSync(join(game,path),{recursive:true});
+    for(const path of ["index.html",".nojekyll","assets/sprite.png","backup-info/old.html","nested/backup-info/kept.txt"])writeFileSync(join(game,path),path);
+    symlinkSync("index.html",join(game,"start.html"));
+    const template="const SHELL = 'ro-shell-__SHELL__';\nconst ASSETS = 'ro-assets-__ASSETS__';\nconst PRECACHE = JSON.parse(atob('__PRECACHE__'));\n";
+    writeFileSync(join(game,"sw.js"),template);
+    const staged=stagePages(join(directory,"pages"),{root:directory});
+    const files=[];
+    const walk=(folder,prefix="")=>{for(const entry of readdirSync(folder,{withFileTypes:true})){
+      const path=`${prefix}${entry.name}`;
+      if(entry.isDirectory())walk(join(folder,entry.name),`${path}/`);else files.push(path);
+    }};
+    walk(staged);
+    assert.deepEqual(files.sort(),[".nojekyll","assets/sprite.png","index.html","nested/backup-info/kept.txt","start.html","sw.js"]);
+    assert.equal(readlinkSync(join(staged,"start.html")),"index.html");
+    // Only the published copy gets cache versions; the source keeps its placeholders.
+    const worker=readFileSync(join(staged,"sw.js"),"utf8");
+    assert.match(worker,/const SHELL = 'ro-shell-[0-9a-f]{12}';/);
+    assert.match(worker,/const ASSETS = 'ro-assets-[0-9a-f]{12}';/);
+    assert.deepEqual(JSON.parse(Buffer.from(worker.match(/atob\('([^']+)'\)/)[1],"base64")),[["index.html",10]]);
+    assert.equal(readFileSync(join(game,"sw.js"),"utf8"),template);
+    assert.throws(()=>stagePages("",{root:directory}),/Missing Pages staging folder/);
+    assert.throws(()=>stagePages(join(directory,"x"),{root:join(directory,"none")}));
   }finally{rmSync(directory,{recursive:true,force:true});}
 });

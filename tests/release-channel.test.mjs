@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {existsSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {execFileSync,spawnSync} from "node:child_process";
-import {fileURLToPath} from "node:url";
+import {execFileSync} from "node:child_process";
 import {publishRelease,releaseReadiness} from "../scripts/publish-release.mjs";
 import {syncRelease,githubMergeUpstream,VALIDATION_BRANCH} from "../scripts/sync-release.mjs";
 import {GAME_DIRECTORY} from "../scripts/game-content.mjs";
@@ -239,17 +238,4 @@ test("only problems the fork owner must fix are reported once instead of on ever
     assert.ok(unreachable instanceof Error);
     assert.equal(unreachable.needsPlayer,undefined);
   });
-});
-
-test("the sync runner fails a transient error without marking it as reported",()=>{
-  const directory=mkdtempSync(join(tmpdir(),"ro-sync-runner-"));
-  try{
-    const output=join(directory,"outputs"),summary=join(directory,"summary");
-    const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/sync-release.mjs",import.meta.url))],{
-      cwd:directory,encoding:"utf8",env:{...process.env,GITHUB_OUTPUT:output,GITHUB_STEP_SUMMARY:summary,RO_SYNC_BRANCH:"main",RO_DEFAULT_BRANCH:"main"},
-    });
-    assert.equal(result.status,1);
-    assert.equal(existsSync(output) && readFileSync(output,"utf8").includes("needs_player=true"),false);
-    assert.match(readFileSync(summary,"utf8"),/Auto Sync 沒有完成/);
-  }finally{rmSync(directory,{recursive:true,force:true});}
 });
