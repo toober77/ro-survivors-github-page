@@ -26,12 +26,15 @@ export function partyOriginMatcher(entries) {
 // token. 1008 stays for sessions that are really over (expired, bad hello).
 export const PARTY_CLOSE = Object.freeze({replaced:4001,slow:4002,rate:4003});
 
-export function createPartyServer({origins=[],allowLocal=true,maxRooms=32,reconnectMs=30000,roomLifetimeMs=6*60*60*1000,now=Date.now,log=()=>{}}={}) {
+export function createPartyServer({origins=[],allowLocal=true,maxRooms=32,reconnectMs=30000,runReconnectMs=180000,roomLifetimeMs=6*60*60*1000,now=Date.now,log=()=>{}}={}) {
   if(!Number.isInteger(maxRooms)||maxRooms<1||maxRooms>1024)throw new RangeError("MAX_ROOMS must be an integer between 1 and 1024");
   if(!allowLocal&&!origins.length)throw new Error("ALLOWED_ORIGINS is required in production");
   const rooms = new Map(), limits = new Map(), listed = partyOriginMatcher(origins);
   const allowedOrigin = origin => listed(origin) || allowLocal && /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin ?? "");
   const opaque = () => randomBytes(24).toString("base64url");
+  // A battle holds a dropped member's slot longer: coming back from a reload
+  // means loading the game, picking the character and walking to the south gate.
+  const graceOf = room => room.phase==="running" ? Math.max(reconnectMs,runReconnectMs) : reconnectMs;
   const sameToken = (a,b) => typeof a === "string" && typeof b === "string" && /^[A-Za-z0-9_-]{32}$/.test(b) && a.length === b.length && timingSafeEqual(Buffer.from(a),Buffer.from(b));
   const errors = { bad_request:400, missing:404, full:409, started:409, name_taken:409, capacity:503, rate:429, upgrade_required:426 };
   const fail = code => { throw Object.assign(Error(code),{code}); };
@@ -174,7 +177,7 @@ export function createPartyServer({origins=[],allowLocal=true,maxRooms=32,reconn
         room=rooms.get(packet.code);
         if(room && room.version!==packet.v){ws.close(1008,"version mismatch");return;}
         const candidate=room?.members.get(packet.mid);
-        const expired=!room?"room":!candidate?"member":!sameToken(candidate.token,packet.token)?"token":candidate.disconnectedAt>0&&now()-candidate.disconnectedAt>reconnectMs&&!live(candidate)?"timeout":null;
+        const expired=!room?"room":!candidate?"member":!sameToken(candidate.token,packet.token)?"token":candidate.disconnectedAt>0&&now()-candidate.disconnectedAt>graceOf(room)&&!live(candidate)?"timeout":null;
         if(expired){
           log(`party session expired room=${packet.code} mid=${Number.isInteger(packet.mid)?packet.mid:"-"} why=${expired}`);
           ws.close(1008,"session expired");return;
@@ -185,7 +188,7 @@ export function createPartyServer({origins=[],allowLocal=true,maxRooms=32,reconn
         if(previous&&previous!==ws)previous.close(PARTY_CLOSE.replaced,"replaced");
         // again:true: a finished room can return to the lobby. away:true: this
         // service accepts foreground reports.
-        clearTimeout(helloTimer);send(member,{t:"welcome",me:member.mid,room:view(room),reconnectMs,again:true,away:true});announce(room);return;
+        clearTimeout(helloTimer);send(member,{t:"welcome",me:member.mid,room:view(room),reconnectMs,runReconnectMs:graceOf({phase:"running"}),again:true,away:true});announce(room);return;
       }
       if(member.ws!==ws){ws.close(PARTY_CLOSE.replaced,"replaced");return;}
       if(limited(`messages:${member.token}`,1,240,1000) || limited(`bytes:${member.token}`,raw.length,2097152,1000)){ws.close(PARTY_CLOSE.rate,"rate limit");return;}
@@ -276,8 +279,8 @@ export function createPartyServer({origins=[],allowLocal=true,maxRooms=32,reconn
       for(const member of room.members.values()){
         if(live(member)&&now()-member.lastSeenAt>15000)member.ws.terminate();
         else if(live(member)&&now()-member.lastSeenAt>5000)member.ws.ping();
-        else if(!live(member)&&member.disconnectedAt>0&&now()-member.disconnectedAt>reconnectMs){
-          log(`party removed room=${room.code} mid=${member.mid} after=${reconnectMs}ms phase=${room.phase}`);remove(room,member);
+        else if(!live(member)&&member.disconnectedAt>0&&now()-member.disconnectedAt>graceOf(room)){
+          log(`party removed room=${room.code} mid=${member.mid} after=${graceOf(room)}ms phase=${room.phase}`);remove(room,member);
         }
       }
     }

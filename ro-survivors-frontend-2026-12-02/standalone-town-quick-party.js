@@ -40,6 +40,13 @@ export function validQuickSeek(value) {
   return {trip, key: JSON.stringify(trip), at: value.at};
 }
 
+// Party connections whose battle quick party started. The module outlives one
+// south-gate visit, so the visit after the battle can tell the party was a
+// one-off match and break it up instead of keeping it like an ordinary party.
+const quickClients = new WeakSet();
+export function markQuickPartyClient(client) { if (client && typeof client === "object") quickClients.add(client); }
+export function isQuickPartyClient(client) { return !!client && typeof client === "object" && quickClients.has(client); }
+
 // Everyone computes the same order from the same Presence snapshot.
 export function quickLeader(entries) {
   return [...entries].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0] ?? null;
@@ -235,6 +242,8 @@ export function createQuickParty({ myId, getNetwork, getParty, canStart = () => 
   const timer = every(tick, 1000);
   return {
     start, cancel, wants, accept, tick, presence,
+    // Whether a starting room is the one this search matched.
+    owns(room) { return !!seek && !destroyed && !!room && quickPartyKey(room.trip) === seek.key; },
     get seeking() { return !!seek; },
     get key() { return seek?.key ?? null; },
     get status() { return lastText; },

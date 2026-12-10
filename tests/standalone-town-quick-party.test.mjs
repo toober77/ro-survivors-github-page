@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createQuickParty, quickPartyKey, quickPartyTrip, validQuickSeek, quickLeader, QUICK_PARTY_WAIT, QUICK_PARTY_STAGES} from "../ro-survivors-frontend-2026-12-02/standalone-town-quick-party.js";
+import {createQuickParty, markQuickPartyClient, isQuickPartyClient, quickPartyKey, quickPartyTrip, validQuickSeek, quickLeader, QUICK_PARTY_WAIT, QUICK_PARTY_STAGES} from "../ro-survivors-frontend-2026-12-02/standalone-town-quick-party.js";
 import {validTownPartyMessage} from "../ro-survivors-frontend-2026-12-02/standalone-town-party-protocol.js";
 import {PARTY_DEFAULT_TRIP, PARTY_LIMIT, PARTY_STAGES} from "../ro-survivors-frontend-2026-12-02/standalone-party-protocol.js";
 
@@ -298,4 +298,22 @@ test("quick party reports when it starts and stops searching", async () => {
   const quick = createQuickParty({myId:"z",getNetwork:()=>a.network,getParty:()=>a.party,onSeeking:value=>seen.push(value),now:()=>world.clock,every:()=>0,stopEvery:()=>{}});
   quick.start(tripA); quick.cancel(true); quick.cancel(true);
   assert.deepEqual(seen, [true, false]);
+});
+
+test("only the room this search matched marks its battle as a quick party", async () => {
+  const world = town();
+  const a = world.add("a","甲"), b = world.add("b","乙");
+  a.quick.start(tripA); b.quick.start(tripA);
+  await world.settle();
+  const room = a.party.room;
+  assert.equal(a.quick.owns(room), true);
+  assert.equal(a.quick.owns({...room, trip:tripB}), false, "another trip is an ordinary party");
+  assert.equal(a.quick.owns(null), false);
+  const quickClient = {}, ordinaryClient = {};
+  markQuickPartyClient(quickClient);
+  assert.equal(isQuickPartyClient(quickClient), true, "the battle connection is remembered for the next south gate");
+  assert.equal(isQuickPartyClient(ordinaryClient), false);
+  assert.equal(isQuickPartyClient(null), false);
+  a.quick.cancel(true);
+  assert.equal(a.quick.owns(room), false, "a cancelled search owns nothing");
 });

@@ -279,3 +279,30 @@ test("the leader keeps the role through the reconnect window and hands it on aft
   const removed=b.next(m=>m.t==="room"&&m.room.members.length===1);clock+=31000;
   assert.equal((await removed).room.leader,2,"after the window the role moves to a member who is still here");
 });
+
+test("a running battle holds a dropped member's slot long enough to reload and come back",async t=>{
+  let clock=1_000_000;
+  const app=createPartyServer({now:()=>clock}),base=await app.listen();t.after(()=>app.close());
+  const owner=await request(base,"/rooms",{profile:profile("甲")}),guest=await request(base,`/rooms/${owner.code}/join`,{profile:profile("乙")});
+  const credentials={code:guest.code,mid:guest.mid,token:guest.token};
+  const a=await connect(base,{code:owner.code,mid:owner.mid,token:owner.token});let b=await connect(base,credentials);
+  for(const [peer,mid] of [[a,1],[b,2]]){const ready=peer.next(m=>m.t==="room"&&m.room.members.find(x=>x.mid===mid).ready);peer.send({t:"ready",ready:true});await ready;}
+  const started=b.next(m=>m.t==="start");a.send({t:"start"});await started;
+  for(const peer of [a,b]){const joined=peer.next(m=>m.t==="runWelcome");peer.send({t:"runReady"});await joined;}
+  const offline=a.next(m=>m.t==="room"&&m.room.members.some(x=>x.mid===2&&!x.online));b.ws.close();await offline;
+  // The fake clock moves in steps the connected leader answers, so only the
+  // dropped member's silence counts.
+  const advance=async ms=>{for(let left=ms;left>0;left-=10_000){clock+=Math.min(10_000,left);const pong=a.next(m=>m.t==="pong");a.send({t:"ping",at:clock});await pong;}await new Promise(resolve=>setTimeout(resolve,1100));};
+  // Well past the 30 s lobby window, still inside the battle window.
+  await advance(90_000);
+  b=await connect(base,credentials);
+  const welcome=b.messages.find(m=>m.t==="welcome");
+  assert.equal(welcome.me,2);assert.equal(welcome.room.phase,"running");assert.equal(welcome.room.members.length,2);
+  const joined=a.next(m=>m.t==="runJoin"&&m.m.mid===2);const back=b.next(m=>m.t==="runWelcome");b.send({t:"runReady"});
+  assert.equal((await back).me,2);await joined;
+  // A member who never comes back is still removed when the battle window ends.
+  const left=a.next(m=>m.t==="room"&&m.room.members.some(x=>x.mid===2&&!x.online));b.ws.close();await left;
+  await advance(170_000);assert.equal(app.rooms.get(owner.code).members.size,2);
+  const gone=a.next(m=>m.t==="room"&&m.room.members.length===1);await advance(11_000);
+  assert.deepEqual((await gone).room.members.map(m=>m.mid),[1]);
+});

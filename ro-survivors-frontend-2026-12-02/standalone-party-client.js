@@ -30,6 +30,16 @@ export function savedParty(serverUrl, name, storage=sessionStore()) {
   return null;
 }
 
+// A battle this tab dropped out of and can still rejoin: the room was running
+// when this tab last heard from it, and the service still holds the slot.
+// Read locally, so it is a best guess: the battle may have ended since.
+export function waitingPartyBattle(serverUrl, name, storage=sessionStore(), now=Date.now()) {
+  const value=savedParty(serverUrl, partyText(name,16), storage);
+  if(value?.phase!=="running" || !Number.isFinite(value.at) || !Number.isFinite(value.hold))return null;
+  const left=value.at+value.hold-now;
+  return left>5000 && left<=value.hold ? {...value,left} : null;
+}
+
 // One heartbeat tick. Only a ping left unanswered for 12 s counts against the
 // connection: a background tab's timer may tick once a minute, long after the
 // last reply arrived, and that alone is not a dead connection.
@@ -56,11 +66,19 @@ export async function openParty({serverUrl,profile,code=null,trip=PARTY_DEFAULT_
     if(credentials.v!==PARTY_VERSION)throw Error("upgrade_required");
   }
   const forget=()=>{try{if(JSON.parse(storage?.getItem(SAVED_PARTY) ?? "null")?.token===credentials.token)storage.removeItem(SAVED_PARTY);}catch{}};
-  try{storage?.setItem(SAVED_PARTY,JSON.stringify({server:base.href,name:own.name,code:credentials.code,mid:credentials.mid,token:credentials.token}));}catch{}
   let socket=null,closed=false,welcomed=false,runJoined=false,callbacks=null,timer=null,timeout=null,retry=500,lastRun=null,fatalReason=null;
   // again: the room service can return a finished match to the lobby; afterRun: we asked it to.
   let again=false,afterRun=false,connection="connecting";
   let room=credentials.room, reconnectDeadline=0,lastPacketAt=Date.now(),pingSentAt=0,reportsAway=false;
+  // How long the service holds this slot in a running battle (older services: their one window).
+  let hold=30000;
+  // Kept with the slot: the last phase seen and when, so another page of this
+  // tab (the central plaza) can offer to rejoin a battle this page dropped out of.
+  function remember(){
+    if(closed)return;
+    try{storage?.setItem(SAVED_PARTY,JSON.stringify({server:base.href,name:own.name,code:credentials.code,mid:credentials.mid,token:credentials.token,phase:room?.phase??null,at:Date.now(),hold}));}catch{}
+  }
+  remember();
   // Background tabs run timers late (once a minute after a while), so time
   // spent hidden must not count as a dead connection or a missed deadline.
   const hidden=()=>documentImpl?.visibilityState==="hidden";
@@ -82,22 +100,27 @@ export async function openParty({serverUrl,profile,code=null,trip=PARTY_DEFAULT_
   }
   function update(value){
     if(!value||value.v!==PARTY_VERSION||value.code!==credentials.code||!Array.isArray(value.members))return;
-    room=value;if(room.phase==="lobby")afterRun=false;onRoom(room);
+    room=value;if(room.phase==="lobby")afterRun=false;remember();onRoom(room);
   }
+  function started(){if(room.run!==lastRun){lastRun=room.run;onStart(room);}}
   function receive(message){
     if(closed)return;
     lastPacketAt=Date.now();
     switch(message.t){
       case "welcome":
-        welcomed=true;retry=500;reconnectDeadline=0;clearTimeout(timeout);again=message.again===true;update(message.room);status("online");
+        welcomed=true;retry=500;reconnectDeadline=0;clearTimeout(timeout);again=message.again===true;
+        hold=[message.runReconnectMs,message.reconnectMs].find(value=>Number.isInteger(value)&&value>0)??hold;
+        update(message.room);status("online");
         reportsAway=message.away===true;if(documentImpl?.visibilityState==="hidden")reportAway();
         if(callbacks&&room.phase!=="lobby")raw({t:"runReady"});
         else if(!callbacks&&afterRun&&room.phase==="finished")raw({t:"lobby"});
+        // A reloaded page comes back to a battle that is still going: rejoin it
+        // instead of waiting in the south gate for a start that already happened.
+        else if(!callbacks&&room.phase==="running")started();
         break;
       case "room": update(message.room);break;
       case "start":
-        update(message.room);
-        if(room.run!==lastRun){lastRun=room.run;onStart(room);}
+        update(message.room);started();
         break;
       case "runWelcome":
         if(!callbacks)break;
@@ -106,7 +129,7 @@ export async function openParty({serverUrl,profile,code=null,trip=PARTY_DEFAULT_
       case "runLeave": callbacks?.leave(message.mid);break;
       case "runHost": callbacks?.host(message.mid,message.why);break;
       case "run":
-        if(message.d?.k==="over")room={...room,phase:"finished"};
+        if(message.d?.k==="over"){room={...room,phase:"finished"};remember();}
         if(runJoined)callbacks?.data(message.from,message.d);
         break;
       case "loot": if(runJoined)callbacks?.loot?.(message.d);break;
@@ -153,7 +176,7 @@ export async function openParty({serverUrl,profile,code=null,trip=PARTY_DEFAULT_
     if(online()){
       const beat=partyHeartbeat(Date.now(),lastPacketAt,pingSentAt);
       if(beat.offline)offlineNow();
-      else{pingSentAt=beat.pingSentAt;raw({t:"ping",at:Date.now()});}
+      else{pingSentAt=beat.pingSentAt;raw({t:"ping",at:Date.now()});remember();}
     }
   },5000);heartbeat.unref?.();
   connect();

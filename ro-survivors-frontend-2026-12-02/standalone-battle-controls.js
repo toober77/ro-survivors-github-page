@@ -172,6 +172,20 @@ export function mountBattleControls({ game, enabled, text, getSpeed, setSpeed,
     }
   }
   update();
+  // Portrait phones stack the strip under the buff icons, which wrap onto more rows as buffs
+  // accumulate; follow their bottom edge so the strip never covers them.
+  const buffs = hud?.querySelector("#buffs");
+  const clearBuffs = () => {
+    if (!buffs || !hud) return;
+    const hudTop = hud.getBoundingClientRect().top, rect = buffs.getBoundingClientRect();
+    root.style.setProperty("--battle-controls-top", rect.height > 0 ? `${Math.ceil(rect.bottom - hudTop + 6)}px` : "0px");
+  };
+  let buffWatch = null;
+  if (buffs && typeof ResizeObserver === "function") {
+    buffWatch = new ResizeObserver(clearBuffs);
+    buffWatch.observe(buffs);
+    clearBuffs();
+  }
   return {
     update,
     reveal(drop, done) {
@@ -181,6 +195,6 @@ export function mountBattleControls({ game, enabled, text, getSpeed, setSpeed,
       done();
       return true;
     },
-    destroy() { root.hidden = true; root.replaceChildren(); hud?.classList.remove("has-battle-controls"); },
+    destroy() { buffWatch?.disconnect(); root.style.removeProperty("--battle-controls-top"); root.hidden = true; root.replaceChildren(); hud?.classList.remove("has-battle-controls"); },
   };
 }

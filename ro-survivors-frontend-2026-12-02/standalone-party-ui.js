@@ -1,13 +1,24 @@
-import {openParty, partyErrorText, partyServerURL, savedParty} from "./standalone-party-client.js";
+import {openParty, partyErrorText, partyServerURL, savedParty, waitingPartyBattle} from "./standalone-party-client.js";
 import {PARTY_DEFAULT_TRIP, PARTY_LIMIT} from "./standalone-party-protocol.js";
 import {consumePartyInvitation,partyInvitationURL} from "./standalone-party-invite.js";
 
 const escape = value => String(value).replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
 
+const loadPartyConfig=configLoader=>configLoader?configLoader():fetch(new URL("./standalone-party-config.json",import.meta.url)).then(r=>r.json());
+
+// The central plaza asks this on entry: a party battle this tab dropped out of
+// (a reload, a lost connection) that the south gate can still take it back to.
+export async function waitingStandalonePartyBattle(name,{configLoader=null}={}) {
+  try{
+    const config=await loadPartyConfig(configLoader);
+    return config?.enabled===true ? waitingPartyBattle(config.serverUrl,name) : null;
+  }catch{return null;}
+}
+
 // Extends the native NPC dialog and town action row; no second window system.
 export async function mountStandaloneParty({actions,profile,showDialog,hideDialog,dialogRoot,optionsRoot,canStart,onStart,onError=()=>{},interactionBlocked=()=>false,configLoader,describeTrip=null,stageName=null,chooseTrip=null,pendingRun=()=>null,abandonRun=null,onChange=()=>{},resume=null}) {
   let config;
-  try {config=await (configLoader?configLoader():fetch(new URL("./standalone-party-config.json",import.meta.url)).then(r=>r.json()));}
+  try {config=await loadPartyConfig(configLoader);}
   catch{resume?.close();return null;}
   if(config?.enabled!==true){resume?.close();return null;}
   try{partyServerURL(config.serverUrl);}catch{resume?.close();return null;}
