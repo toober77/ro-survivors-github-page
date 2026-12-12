@@ -1,0 +1,138 @@
+# Fork 自訂修改說明（FORK_CHANGES）
+
+這份文件記錄 HY 的 fork 相對於上游額外加了什麼、改了哪些檔案，方便其他人或 AI agent 接手時快速了解。
+
+## 1. 概覽與原則
+
+| 項目 | 內容 |
+| --- | --- |
+| 上游 repo | `Unknown-ai-game/ro-survivors-github-page`（remote 名稱 `upstream`，分支 `main`） |
+| 本 fork | `toober77/ro-survivors-github-page`（remote 名稱 `origin`，分支 `main`） |
+| 部署 | 推送到 `origin/main` 後，由 GitHub Actions workflow `Deploy RO Survivors to GitHub Pages`（`.github/workflows/pages.yml`）自動部署到 <https://toober77.github.io/ro-survivors-github-page/> |
+| 遊戲資料夾 | `ro-survivors-frontend-2026-12-02/` |
+| Auto Sync | **刻意停用**。上游的 `.github/workflows/auto-sync.yml` 原本會自動合併上游，HY 已在 GitHub 上手動停用（`disabled_manually`）。上游更新由 HY 決定後才手動合併，**不要重新啟用**。 |
+
+原則：
+
+- **不要直接修改 `build/` 裡的檔案**（例如 `ro-survivors-frontend-2026-12-02/build/main-*.js`）。上游每次發版幾乎都會重新打包這些檔案，改了每次合併都會衝突。自訂功能一律用獨立檔案，或只在上游檔案裡加最少的幾行。
+- 不要 force-push。
+- 合併或修改後，所有測試通過才能推送 `main`。
+- 合併上游時指定已檢查過的 commit，不要順手帶進還沒看過的新 commit。
+
+## 2. 版號規則
+
+格式：`<上游版本>+hy.<N>`
+
+- 目前版本：`1.6.0+hy.1`（上游 1.6.0 ＋ fork 第 1 次修改）。
+- 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
+- 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
+- 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
+
+為什麼用 `+`：
+
+- `+` 後面是 SemVer 的 build metadata，不會像 `-` 預先發布版那樣被排在 `1.6.0` 之前，也不會和上游可能出現的四段式版號搞混。
+- 一眼就能看出上游基底和 fork 的修改次數。
+
+更新通知的運作方式：
+
+- `scripts/precache.py` 會把 `ro-survivors-frontend-2026-12-02/release.json` 的 `"version"` 寫進部署時產生的 `sw.js`（`const RELEASE = ...`）。
+- 遊戲只比較版本字串是否相同（`e === t`），沒有解析版號格式，所以 `+hy.N` 可以正常運作。
+- 只要 `release.json` 的 `"version"` 字串有變，玩家就會看到「有新版本」的通知。因此每次 fork 修改都要更新版號。
+- 版本字串也會顯示在首頁「今日更新」和「最新消息」裡。已用瀏覽器測試確認 `1.6.0+hy.1` 顯示正常。
+
+## 3. 自訂功能清單
+
+### 3.1 雲端存檔（GitHub Gist）
+
+- 在角色選擇畫面的存檔區新增三個按鈕：「上傳到雲端」、「從雲端下載」、「雲端設定」。
+- 使用只有 `gist` 權限的 GitHub token，token 只存在該裝置的瀏覽器（localStorage 鍵 `ro-survivors.cloud-token.v1`，記住的 Gist id 存在 `ro-survivors.cloud-gist.v1`）。
+- 存檔存在使用者帳號下的 secret Gist，檔名 `ro-survivors-save.json`。
+- 從雲端下載時會先預覽，可以選「備份並匯入」，也可以選「直接匯入（不備份）」（會先跳出確認）。從檔案「匯入存檔」時仍然一律先備份。
+
+### 3.2 啟動載入優化（素材下載自動重試與並發限制）
+
+- 背景：上游在 GitHub Pages 上啟動時會同時發出大量素材請求，而且本機以外的環境不限制同時下載數（程式裡是 `location.hostname==="127.0.0.1"?DA(8):...`）。只要有一個 JSON 請求遇到網路錯誤或暫時性的 5xx，整個載入就會失敗，出現「無法載入」。
+- 做法：新增獨立檔案 `fetch-retry.js`，在 `index.html` 裡、遊戲主程式之前用一般 `<script>` 載入，先包住 `window.fetch`。
+- 只處理同源、位於 `./assets/` 底下的 GET/HEAD 請求：
+  - 同時最多 12 個素材下載，其餘排隊。
+  - 遇到網路錯誤或 HTTP 429/500/502/503/504 時最多重試 4 次，間隔約 300、700、1500、3000 ms，並加上 ±20% 的隨機抖動。
+  - 404 和其他 4xx 不重試；被中止（abort）的請求不重試。
+- `api.github.com`、`gist.githubusercontent.com`、`release.json`、POST 等其他請求完全不經過處理，直接交給原本的 `fetch`。
+- 沒有修改 `build/`。
+
+### 3.3 本 fork 新增的檔案（上游沒有，合併時不會衝突）
+
+| 檔案 | 用途 |
+| --- | --- |
+| `ro-survivors-frontend-2026-12-02/save-cloud.js` | 雲端存檔的 Gist API 邏輯 |
+| `ro-survivors-frontend-2026-12-02/fetch-retry.js` | 素材下載的自動重試與並發限制 |
+| `tests/save-cloud.test.mjs` | 雲端存檔單元測試 |
+| `tests/save-cloud-browser.mjs` | 雲端存檔瀏覽器測試 |
+| `tests/fetch-retry.test.mjs` | `fetch-retry.js` 單元測試 |
+| `FORK_CHANGES.md` | 本文件（在 repo 根目錄，不在遊戲資料夾內，不影響 precache 或測試） |
+
+### 3.4 本 fork 修改過的上游檔案（合併時可能需要留意）
+
+| 檔案 | 修改內容 |
+| --- | --- |
+| `ro-survivors-frontend-2026-12-02/index.html` | (1) 在 `#save-transfer-actions` 裡、`#save-import` 按鈕後面加 3 個雲端按鈕：`#save-cloud-upload`、`#save-cloud-download`、`#save-cloud-settings`。(2) 在 `<head>` 中 `<script type="module" ... src="./build/main-*.js">` 之前加一行註解和 `<script src="./fetch-retry.js"></script>`。注意：上游重新打包後主程式檔名的 hash 會變，這一行要維持在主程式 `<script>` 之前。 |
+| `ro-survivors-frontend-2026-12-02/save-transfer.js` | 開頭 `import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";`；`installSaveTransfer` 多一個 `cloud` 參數；`importSave` 支援 `{backup: false}`；`preview` 支援雲端預覽和額外按鈕；新增雲端上傳、下載、設定、token 處理等函式，以及「直接匯入（不備份）」（`noBackupLabel`）。檔案「匯入存檔」的行為不變。 |
+| `ro-survivors-frontend-2026-12-02/standalone-content.css` | 新增 `.ro-btn.save-danger` 樣式（不備份直接匯入的紅色按鈕）。 |
+| `serve_local.py` | CSP 的 `connect-src` 加上 `https://api.github.com https://gist.githubusercontent.com`（只影響本機伺服器）。 |
+| `package.json` | 新增 script `"test:cloud"`。 |
+| `ro-survivors-frontend-2026-12-02/release.json` | `"version"` 改成 fork 版號（例如 `1.6.0+hy.1`），並在 `"changes"` 最前面加上 `[自訂]` 開頭的說明。上游每次發版都會改這個檔案，**合併後要重新套用 fork 版號**。 |
+| `README.md` | 在存檔說明段落加一條「雲端存檔（GitHub Gist）」說明。 |
+
+查看目前 fork 和上游的差異：
+
+```bash
+git diff <上游 commit> HEAD --stat
+```
+
+## 4. 合併上游與驗證清單
+
+1. 確認工作區乾淨，並更新遠端：
+   ```bash
+   git status
+   git checkout main
+   git fetch origin
+   git fetch upstream main
+   ```
+2. 確認 `main` 和 `origin/main` 一致，並查看上游要合併的 commit：
+   ```bash
+   git rev-parse --short main origin/main
+   git log --oneline main..upstream/main
+   ```
+3. 合併指定的上游 commit（不要用 `upstream/main`，以免帶進沒檢查過的新 commit）：
+   ```bash
+   git merge --no-ff <上游 commit> -m "Merge upstream <版本> into fork"
+   ```
+4. 有衝突時，保留雙方的修改：上游的新內容，加上第 3.4 節列出的 fork 修改。特別檢查：
+   - `index.html`：3 個雲端按鈕，以及在主程式之前載入的 `fetch-retry.js`。如果上游改了主程式檔名，確認 `<script src="./fetch-retry.js">` 仍在它前面。
+   - `save-transfer.js`：雲端功能和「直接匯入（不備份）」。
+   - `release.json`：改成新的 fork 版號（新上游版本 `+hy.1`），並保留 `[自訂]` 說明。
+   - `package.json`：保留 `test:cloud`。
+5. 執行所有測試（在 repo 根目錄）：
+   ```bash
+   npm test
+   npm run test:cloud
+   node --test tests/fetch-retry.test.mjs
+   npm run check:light
+   npm run test:splash    # 選擇性：確認版號在首頁正常顯示
+   npm run test:update    # 選擇性：確認更新通知
+   ```
+6. 全部通過才提交並推送（不要 force-push）：
+   ```bash
+   git add -A
+   git commit -m "..."
+   git push origin main
+   ```
+7. 部署後驗證：
+   ```bash
+   gh run list -R toober77/ro-survivors-github-page --limit 3
+   curl -s https://toober77.github.io/ro-survivors-github-page/release.json | head -3
+   curl -s -o /dev/null -w '%{http_code}\n' https://toober77.github.io/ro-survivors-github-page/fetch-retry.js
+   curl -s https://toober77.github.io/ro-survivors-github-page/ | grep -E 'fetch-retry|save-cloud-upload'
+   gh workflow list -R toober77/ro-survivors-github-page --all   # 確認 Auto Sync 仍是 disabled_manually
+   ```
+   GitHub Pages 有 CDN 快取，剛部署完可能要等一兩分鐘才會看到新內容。玩家的瀏覽器有離線快取，通常要重新整理兩次才會換到新版。
