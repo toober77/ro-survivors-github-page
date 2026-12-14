@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`1.6.0+hy.1`（上游 1.6.0 ＋ fork 第 1 次修改）。
+- 目前版本：`1.8.1+hy.1`（上游 1.8.1 ＋ fork 第 1 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -76,7 +76,7 @@
 | 檔案 | 修改內容 |
 | --- | --- |
 | `ro-survivors-frontend-2026-12-02/index.html` | (1) 在 `#save-transfer-actions` 裡、`#save-import` 按鈕後面加 3 個雲端按鈕：`#save-cloud-upload`、`#save-cloud-download`、`#save-cloud-settings`。(2) 在 `<head>` 中 `<script type="module" ... src="./build/main-*.js">` 之前加一行註解和 `<script src="./fetch-retry.js"></script>`。注意：上游重新打包後主程式檔名的 hash 會變，這一行要維持在主程式 `<script>` 之前。 |
-| `ro-survivors-frontend-2026-12-02/save-transfer.js` | 開頭 `import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";`；`installSaveTransfer` 多一個 `cloud` 參數；`importSave` 支援 `{backup: false}`；`preview` 支援雲端預覽和額外按鈕；新增雲端上傳、下載、設定、token 處理等函式，以及「直接匯入（不備份）」（`noBackupLabel`）。檔案「匯入存檔」的行為不變。 |
+| `ro-survivors-frontend-2026-12-02/save-transfer.js` | 開頭 `import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";`；`installSaveTransfer` 多一個 `cloud` 參數；`importSave` 同時支援上游的還原模式與 fork 的 `{backup: false, title}`（不備份時連存檔紀錄也跳過）；`preview` 第三個參數同時支援上游的還原旗標與 fork 的雲端預覽物件和額外按鈕；新增雲端上傳、下載、設定、token 處理等函式，以及「直接匯入（不備份）」（`noBackupLabel`）。檔案「匯入存檔」的行為不變。 |
 | `ro-survivors-frontend-2026-12-02/standalone-content.css` | 新增 `.ro-btn.save-danger` 樣式（不備份直接匯入的紅色按鈕）。 |
 | `serve_local.py` | CSP 的 `connect-src` 加上 `https://api.github.com https://gist.githubusercontent.com`（只影響本機伺服器）。 |
 | `package.json` | 新增 script `"test:cloud"`。 |

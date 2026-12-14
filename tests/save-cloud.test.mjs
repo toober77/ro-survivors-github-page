@@ -210,10 +210,12 @@ test("cloud settings never use a key that the save export would pick up", () => 
 test("the no-backup import is offered only by the cloud download preview", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../ro-survivors-frontend-2026-12-02/save-transfer.js", import.meta.url), "utf8");
-  // 檔案匯入（input.onchange）仍呼叫沒有參數的 importSave(save)，一定會先備份。
+  // 檔案匯入（input.onchange）經 previewText 走沒有額外按鈕的 preview，一定會先備份
+  // （上游 1.7 起備份改寫入存檔紀錄）。
   const fileImport = source.slice(source.indexOf("input.onchange"));
-  assert.match(fileImport, /preview\(save, false\);/);
+  assert.match(fileImport, /previewText\(await file\.text\(\)\);/);
   assert.doesNotMatch(fileImport, /backup:\s*false/);
+  assert.match(source, /function previewText\(text\) \{[\s\S]*?preview\(save, false\);/);
   // 只有雲端下載的預覽加上「直接匯入（不備份）」，而且要先經過確認步驟。
   assert.equal((source.match(/extraButtons:/g) ?? []).length, 1);
   assert.match(source, /function previewCloudDownload[\s\S]*?extraButtons: \[\{label: noBackupLabel\(\), danger: true, run: \(\) => confirmImportWithoutBackup/);
