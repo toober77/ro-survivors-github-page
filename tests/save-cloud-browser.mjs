@@ -77,7 +77,7 @@ try {
   await page.waitForSelector("#charselect:not(.hidden)", { timeout: 30000 });
 
   const labels = await page.locator("#save-transfer-actions button").allInnerTexts();
-  assert.deepEqual(labels, ["匯出存檔", "匯入存檔", "上傳到雲端", "從雲端下載", "雲端設定"]);
+  assert.deepEqual(labels, ["匯出存檔", "匯入存檔", "上傳到雲端", "從雲端下載", "雲端設定", "存檔紀錄", "PVP 配置"]);
   const dialogText = () => page.locator("#npc-dialog:not(.hidden)").innerText();
   const press = label => page.locator("#npc-options button", { hasText: label }).click();
 
@@ -106,8 +106,10 @@ try {
   // 先用既有的匯入流程放進一個角色
   await page.setInputFiles("#save-import-file", { name: "save.json", mimeType: "application/json", buffer: Buffer.from(localSave) });
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-options button:has-text('備份並匯入')");
-  await Promise.all([page.waitForEvent("download"), press("備份並匯入")]);
+  await press("備份並匯入");
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入')");
+  // 上游 1.7 起備份寫入存檔紀錄，不自動下載；備份檔改由連結另存。
+  assert.match(await dialogText(), /下載原有存檔備份/);
   await press("確定");
 
   // 上傳：預覽 → 確認 → 建立 secret gist
@@ -149,7 +151,7 @@ try {
   const buttonClass = label => page.locator("#npc-options button", { hasText: label }).getAttribute("class");
   assert.match(await buttonClass("直接匯入（不備份）"), /\bsave-danger\b/);
   assert.match(await buttonClass("備份並匯入"), /\bprimary\b/);
-  await Promise.all([page.waitForEvent("download"), press("備份並匯入")]);
+  await press("備份並匯入");
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入')");
   await press("確定");
   const restored = JSON.parse(await page.evaluate(() => localStorage.getItem("ro-survivors.characters.v1")));
@@ -176,18 +178,20 @@ try {
   await press("直接匯入（不備份）");
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('本機進度會被取代且不會備份，確定嗎？')");
   await press("直接匯入（不備份）");
-  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入（未下載本機備份）')");
+  await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入（未備份）')");
   await press("確定");
   await page.waitForTimeout(500);
   assert.deepEqual(downloads, [], "no backup file is downloaded");
   assert.equal(await localName(), "雲端測試", "local progress is replaced by the cloud save");
 
-  // 對照：同一個預覽選「備份並匯入」仍然會下載備份
+  // 對照：同一個預覽選「備份並匯入」會先備份（存檔紀錄），並提供備份檔下載連結
   await setLocalCharacter();
   await page.click("#save-cloud-download");
   await page.waitForSelector("#npc-options button:has-text('備份並匯入')");
-  await Promise.all([page.waitForEvent("download"), press("備份並匯入")]);
+  await press("備份並匯入");
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入。')");
+  assert.deepEqual(downloads, [], "backup is not downloaded automatically");
+  await Promise.all([page.waitForEvent("download"), page.locator("#npc-text a", { hasText: "下載原有存檔備份" }).click()]);
   await press("確定");
   assert.equal(downloads.length, 1);
   assert.match(downloads[0], /^ro-survivors-backup-/);
