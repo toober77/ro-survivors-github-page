@@ -83,6 +83,8 @@ async function verifyBattleRecovery(browser, url, index) {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("https://**", route => route.abort());
+    // fork: this test checks the game's own recovery dialogs, so switch off the fork's asset retry wrapper (fetch-retry.js) that would hide the injected failures.
+    await page.route("**/fetch-retry.js", route => route.fulfill({ contentType: "text/javascript", body: "" }));
     const main = await readFile(new URL("build/main-B5fPZH1M.js", game), "utf8");
     await page.route("**/build/main-B5fPZH1M.js", route => route.fulfill({ contentType: "text/javascript", body: main + `
       window.launchTest = {
