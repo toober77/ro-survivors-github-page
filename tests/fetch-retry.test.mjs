@@ -35,11 +35,16 @@ function setup(handler) {
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
-test("fetch-retry.js is loaded before the game module in index.html", () => {
-  const tag = indexHtml.indexOf('<script src="./fetch-retry.js"></script>');
+test("fetch-retry.js is loaded before the game module in index.html", async () => {
+  const tag = indexHtml.indexOf('<script data-fork="fetch-retry">');
   const main = indexHtml.indexOf("./build/main-");
-  assert.ok(tag >= 0, "index.html loads fetch-retry.js");
-  assert.ok(tag < main, "fetch-retry.js runs before the game module");
+  assert.ok(tag >= 0, "index.html inlines fetch-retry.js");
+  assert.ok(tag < main, "fetch-retry runs before the game module");
+  assert.ok(!indexHtml.includes('<script src="./fetch-retry.js">'), "no separate fetch-retry.js request");
+  const end = indexHtml.indexOf("</script>", tag);
+  const inline = indexHtml.slice(indexHtml.indexOf(">", tag) + 1, end).trim();
+  const file = (await readFile(new URL("../ro-survivors-frontend-2026-12-02/fetch-retry.js", import.meta.url), "utf8")).trim();
+  assert.equal(inline, file, "inlined code matches fetch-retry.js");
 });
 
 test("retries an asset request that gets 503, then succeeds", async () => {

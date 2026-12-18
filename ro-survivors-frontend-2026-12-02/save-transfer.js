@@ -1,4 +1,3 @@
-import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";
 import {maxFileBytes} from "./save-code.js";
 import {showCopyCode, showPasteCode} from "./save-code-ui.js";
 import {saveHistory} from "./save-history.js";
@@ -170,9 +169,21 @@ function download(link) {
   }
 }
 
-export function installSaveTransfer({translate, dialog, describeCharacter, describeEquipment, refresh, cloud = createCloudSave(), setPlayBlocked, checkpointRun, friendGame, ...rules}) {
+export function installSaveTransfer({translate, dialog, describeCharacter, describeEquipment, refresh, cloud, setPlayBlocked, checkpointRun, friendGame, ...rules}) {
   const actions = document.getElementById("save-transfer-actions");
   if (!actions) return;
+  // fork: load save-cloud.js only when a Gist cloud button is used, so the title screen
+  // stays within upstream's request budget (tests/startup-browser.mjs).
+  let cloudModule = null;
+  let cloudModulePromise = null;
+  function loadCloudModule() {
+    cloudModulePromise ??= import("./save-cloud.js").then(module => {
+      cloudModule = module;
+      cloud ??= module.createCloudSave();
+      return module;
+    });
+    return cloudModulePromise;
+  }
   const exportButton = document.getElementById("save-export");
   const importButton = document.getElementById("save-import");
   const input = document.getElementById("save-import-file");
@@ -572,8 +583,10 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
   }
 
-  function showCloudError(title, error) {
+  async function showCloudError(title, error) {
     console.error("Cloud save", error);
+    const {CloudError, cloudMessages} = cloudModule ?? await loadCloudModule().catch(() => ({}));
+    if (!cloudMessages) return showMessage(title, "雲端存檔功能載入失敗，請檢查網路後再試一次。");
     if (!isSelecting()) return;
     const message = error instanceof CloudError ? error.message : cloudMessages.failed;
     if (error instanceof CloudError && needsSettings.has(error.code)) {
@@ -586,8 +599,14 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     showMessage(title, message);
   }
 
-  function openSettings(notice) {
+  async function openSettings(notice) {
     if (!isSelecting()) return;
+    let tokenHelpUrl;
+    try {
+      ({tokenHelpUrl} = await loadCloudModule());
+    } catch (error) {
+      return showCloudError(settingsTitle(), error);
+    }
     const token = cloud.getToken();
     const buttons = [{label: translate("Cancelar", "Cancel", "取消", "Cancelar", "キャンセル")}];
     if (token) {
@@ -670,6 +689,12 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
   }
 
   async function startUpload() {
+    let cloudMessages;
+    try {
+      ({cloudMessages} = await loadCloudModule());
+    } catch (error) {
+      return showCloudError(uploadTitle(), error);
+    }
     if (!cloud.getToken()) return openSettings(cloudMessages["no-token"]);
     try {
       const save = makeSave(readProgress(localStorage));
@@ -694,6 +719,12 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
   }
 
   async function startDownload() {
+    let cloudMessages;
+    try {
+      ({cloudMessages} = await loadCloudModule());
+    } catch (error) {
+      return showCloudError(downloadTitle(), error);
+    }
     if (!cloud.getToken()) return openSettings(cloudMessages["no-token"]);
     try {
       const remote = await cloud.download();
@@ -811,7 +842,7 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
   importButton.onclick = () => input.click();
   uploadButton.onclick = () => void withCloud(startUpload);
   downloadButton.onclick = () => void withCloud(startDownload);
-  settingsButton.onclick = () => openSettings();
+  settingsButton.onclick = () => void openSettings();
   input.onchange = async () => {
     const file = input.files[0];
     input.value = "";

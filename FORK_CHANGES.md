@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`2.0.0+hy.1`（上游 2.0.0 ＋ fork 第 1 次修改）。
+- 目前版本：`2.2.0+hy.1`（上游 2.2.0 ＋ fork 第 1 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -75,14 +75,14 @@
 
 | 檔案 | 修改內容 |
 | --- | --- |
-| `ro-survivors-frontend-2026-12-02/index.html` | (1) 在 `#save-transfer-actions` 裡、`#save-import` 按鈕後面、上游 1.7 新增的 `#save-history` 前面加 3 個雲端按鈕：`#save-cloud-upload`、`#save-cloud-download`、`#save-cloud-settings`。(2) 在 `<head>` 中 `<script type="module" ... src="./build/main-*.js">` 之前加一行註解和 `<script src="./fetch-retry.js"></script>`。注意：上游重新打包後主程式檔名的 hash 會變，這一行要維持在主程式 `<script>` 之前。(3) 上游 2.0 起 `<head>` 裡有一批自動產生的 `<link data-startup-module rel="modulepreload" ...>`（由 `scripts/build-startup-packs.mjs` 的 `startupModules` 依 import 關係算出，`tests/entry-media.test.mjs` 會檢查完全一致）。因為 `save-transfer.js` 會 import `save-cloud.js`，fork 在 `save-code-ui.js` 之前手動加了 `./save-cloud.js` 那一行；之後若上游重新產生這批 link，要確認這行仍在（或直接跑 `npm test` 看這個測試）。 |
-| `ro-survivors-frontend-2026-12-02/save-transfer.js` | 開頭 `import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";`；`installSaveTransfer` 多一個 `cloud` 參數；`importSave` 同時支援上游的還原模式與 fork 的 `{backup: false, title}`（不備份時連存檔紀錄也跳過）；`preview` 第三個參數同時支援上游的還原旗標與 fork 的雲端預覽物件和額外按鈕；新增雲端上傳、下載、設定、token 處理等函式，以及「直接匯入（不備份）」（`noBackupLabel`）。檔案「匯入存檔」的行為不變。 |
+| `ro-survivors-frontend-2026-12-02/index.html` | (1) 在 `#save-transfer-actions` 裡、`#save-import` 按鈕後面、上游 1.7 新增的 `#save-history` 前面加 3 個雲端按鈕：`#save-cloud-upload`、`#save-cloud-download`、`#save-cloud-settings`。(2) 在 `<head>` 中所有遊戲 `<script type="module">`（上游 2.1 起先是 `./standalone-phone.js`，再來是 `./build/main-*.js`）之前加註解和**內嵌**的 `<script data-fork="fetch-retry">…</script>`，內容與 `fetch-retry.js` 完全相同（`tests/fetch-retry.test.mjs` 會比對）。2.2.0 起改成內嵌，是因為上游首頁請求數上限是 125，上游本身已用到 124–125，多一個 `fetch-retry.js` 請求就會超過。注意：上游重新打包後主程式檔名的 hash 會變，這一行要維持在主程式 `<script>` 之前。(3) 上游 2.0 起 `<head>` 裡有一批自動產生的 `<link data-startup-module rel="modulepreload" ...>`（由 `scripts/build-startup-packs.mjs` 的 `startupModules` 依 import 關係算出，`tests/entry-media.test.mjs` 會檢查完全一致）。因為 `save-transfer.js` 會 import `save-cloud.js`，fork 在 `save-code-ui.js` 之前手動加了 `./save-cloud.js` 那一行；之後若上游重新產生這批 link，要確認這行仍在（或直接跑 `npm test` 看這個測試）。 | 
+| `ro-survivors-frontend-2026-12-02/save-transfer.js` | 開頭 `import {CloudError, cloudMessages, createCloudSave, tokenHelpUrl} from "./save-cloud.js";`；`installSaveTransfer` 多一個 `cloud` 參數；`importSave` 同時支援上游的還原模式與 fork 的 `{backup: false, title}`（不備份時連存檔紀錄也跳過）；`preview` 第三個參數同時支援上游的還原旗標與 fork 的雲端預覽物件和額外按鈕；新增雲端上傳、下載、設定、token 處理等函式，以及「直接匯入（不備份）」（`noBackupLabel`）。檔案「匯入存檔」的行為不變。 | 2.2.0 起不再靜態 `import` `save-cloud.js`，改成第一次按 Gist 雲端按鈕時才 `import("./save-cloud.js")`（一樣是為了首頁請求數上限）；`installSaveTransfer` 的參數同時保留 fork 的 `cloud` 和上游 2.1 新增的 `setPlayBlocked, checkpointRun, friendGame`；備份流程改用上游的 `applySave`，只有「直接匯入（不備份）」直接呼叫 `replaceProgress`。
 | `ro-survivors-frontend-2026-12-02/standalone-content.css` | 新增 `.ro-btn.save-danger` 樣式（不備份直接匯入的紅色按鈕）。 |
 | `serve_local.py` | CSP 的 `connect-src` 加上 `https://api.github.com https://gist.githubusercontent.com`（只影響本機伺服器）。 |
 | `package.json` | 新增 script `"test:cloud"`。 |
 | `ro-survivors-frontend-2026-12-02/release.json` | `"version"` 改成 fork 版號（例如 `1.6.0+hy.1`），並在 `"changes"` 最前面加上 `[自訂]` 開頭的說明。上游每次發版都會改這個檔案，**合併後要重新套用 fork 版號**。 |
 | `README.md` | 在存檔說明段落加一條「雲端存檔（GitHub Gist）」說明。 |
-| `tests/startup-recovery-browser.mjs` | 上游 2.0 的測試。fork 在 `verifyBattleRecovery` 加了一行，把 `fetch-retry.js` 換成空檔，因為這個測試要故意讓素材請求失敗 2 次來檢查遊戲自己的錯誤對話框，而 fork 的自動重試會把這些失敗吃掉、對話框不會出現。 |
+| `tests/startup-recovery-browser.mjs` | 上游 2.0 的測試。fork 在 `verifyBattleRecovery` 加了一段 `addInitScript`：攔截 `window.fetch` 的設定，如果遊戲裝上 fork 的重試包裝（帶 `__roOriginalFetch`），就改回原本的 `fetch`。原因是這個測試要故意讓素材請求失敗 2 次來檢查遊戲自己的錯誤對話框，而 fork 的自動重試會把這些失敗吃掉。2.2.0 把 `fetch-retry.js` 改成內嵌後，原本「把 `fetch-retry.js` 換成空檔」的做法失效，所以改成這個做法。 |
 
 查看目前 fork 和上游的差異：
 
@@ -145,3 +145,4 @@ git diff <上游 commit> HEAD --stat
 | 2026-12-12 | 1.6.0 | 合併上游 1.6.0（`edf7052`），加入 `fetch-retry.js` 與 fork 版號（`a48e223`）。 |
 | 2026-12-14 | 1.8.1 | 合併上游 1.8.1（`d6c60e2`，含 1.7.0、1.8.0、1.8.1）。衝突檔案：`README.md`、`index.html`、`release.json`、`save-transfer.js`，皆保留雙方修改。上游 1.7 改寫了存檔匯入（備份改寫入「存檔紀錄」），雲端存檔已改接到新流程；「備份並匯入」會先寫入存檔紀錄，「直接匯入（不備份）」連存檔紀錄也跳過。主程式檔名仍是 `build/main-B5fPZH1M.js`（內容有更新），`fetch-retry.js` 仍在它之前載入，素材路徑仍是 `assets/...`。雲端測試 `tests/save-cloud*.mjs` 配合上游新的備份方式調整。 |
 | 2026-12-16 | 2.0.0 | 合併上游 2.0.0（`2417e37`，含 1.8.1 之後的研究所遠征、技能寶石、按需載入素材等）。衝突檔案只有 `release.json`（取上游版本再套 fork 版號與 `[自訂]` 行）和 `serve_local.py`（CSP 取上游新的 `connect-src 'self' data: ...`，再補上 `https://api.github.com https://gist.githubusercontent.com`）。`index.html`、`save-transfer.js`、`package.json` 自動合併成功。主程式檔名仍是 `build/main-B5fPZH1M.js`（內容有更新），`fetch-retry.js` 仍在它之前；素材路徑仍是 `assets/...`（新的 `startup-packs.json`、`packs/*.bin` 也在這底下，已實測會被重試）。存檔格式（`format`/`version`）、localStorage 鍵與 `save-transfer.js` 上游都沒變。另外加了 `save-cloud.js` 的 startup preload link，並調整 `tests/startup-recovery-browser.mjs`（見 3.4）。 |
+| 2026-12-18 | 2.2.0 | 合併上游 2.2.0（`2284125`，含 2.1.0、2.2.0 與 12/18 00:16 的組隊戰利品結算修正）。衝突檔案：`README.md`（取上游新版存檔說明，補回 Gist 雲端存檔那條）、`index.html`（保留 fork 的 `fetch-retry` 載入，並保留上游新增的 `standalone-phone.js`）、`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（保留上游 2.1 官方帳號雲端存檔的改動，再接回 Gist 雲端存檔與「直接匯入（不備份）」）。上游 2.1 新增官方「登入／雲端存檔」（按鈕 `#save-cloud`，localStorage 鍵 `ro-survivors.cloud-auth.v1:…`），和 Gist 雲端存檔（`#save-cloud-upload/download/settings`，鍵 `ro-survivors.cloud-token.v1`、`ro-survivors.cloud-gist.v1`）的 ID 與鍵都不衝突；手機版兩者都在頂部「存檔」面板裡。Gist 匯入也會觸發上游的 `ro-local-save-replaced`，登入官方帳號時官方雲端同步會把它當成一次匯入，要求玩家決定保留哪一份。為了符合首頁請求數上限 125：`fetch-retry.js` 改為內嵌，`save-cloud.js` 改為按需載入並拿掉它的 `data-startup-module` preload。更新 `tests/fetch-retry.test.mjs`、`tests/startup-recovery-browser.mjs`、`tests/save-cloud-browser.mjs`（按鈕清單多了上游的登入／雲端存檔、好友、公會）。主程式檔名仍是 `build/main-B5fPZH1M.js`，素材路徑仍是 `assets/...`。 |

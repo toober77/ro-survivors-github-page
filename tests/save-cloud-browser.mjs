@@ -77,7 +77,7 @@ try {
   await page.waitForSelector("#charselect:not(.hidden)", { timeout: 30000 });
 
   const labels = await page.locator("#save-transfer-actions button").allInnerTexts();
-  assert.deepEqual(labels, ["匯出存檔", "匯入存檔", "上傳到雲端", "從雲端下載", "雲端設定", "存檔紀錄", "PVP 配置"]);
+  assert.deepEqual(labels, ["匯出存檔", "匯入存檔", "上傳到雲端", "從雲端下載", "雲端設定", "存檔紀錄", "PVP 配置", "登入／雲端存檔", "好友", "公會"]);
   const dialogText = () => page.locator("#npc-dialog:not(.hidden)").innerText();
   const press = label => page.locator("#npc-options button", { hasText: label }).click();
 
