@@ -124,6 +124,9 @@ try{
     for(const person of [a,directB])await person.page.waitForFunction(()=>document.querySelectorAll('.town-player-name').length===1&&[...window.__partyTest.lobby().others.values()].every(other=>!!other.player));
     // No room yet: clicking a player creates one and sends a private invite.
     await a.page.locator('.town-player-name').click();
+    const first = a.page.locator("#player-menu button").first();
+    assert.equal(await first.textContent(),"加入好友");
+    assert.ok(await first.isDisabled(),"Guest players can invite to a party but cannot send friend requests");
     await a.page.locator('[data-town-party="whisper"]').click();
     assert.ok((await a.page.locator('#chat-input').inputValue()).includes(directB.name));
     await a.page.locator('.town-player-name').click();await a.page.locator('[data-town-party="invite"]').click();
@@ -135,7 +138,13 @@ try{
       await directB.page.screenshot({path:fileURLToPath(new URL(`party-direct-invite-${label}.png`,results)),animations:'disabled'});
     }
     await directB.page.setViewportSize({width:1280,height:900});
+    const invitation = directB.page.locator('#town-party-invitation');
+    assert.ok(await invitation.getByRole("button",{name:"接受並入隊"}).isEnabled());
+    assert.ok(await invitation.getByRole("button",{name:"拒絕"}).isEnabled());
     await directB.page.locator('[data-town-party="decline"]').press('Enter');
+    await invitation.waitFor({state:"hidden"});
+    assert.ok(await directB.page.locator('#town-party-window').isHidden());
+    await directB.page.getByText(/已拒絕 三人測試甲 的組隊邀請/).first().waitFor();
     await a.page.getByText(/三人測試乙 已拒絕邀請/).first().waitFor();
     // A repeated click is throttled; a later invitation can be accepted.
     await a.page.waitForTimeout(10100);
@@ -254,6 +263,27 @@ try{
       assert.ok(box.y+box.height<=prompt.y||box.x>=prompt.x+prompt.width,"phone party window clears the NPC talk prompt");
     }
   }
+  // Lobby team chat must use the room socket, never the general chat relay.
+  const teamLine="南門組隊限定";
+  await a.page.locator("#chat-tabs .general").click();
+  await a.page.locator("#chat-input").fill(teamLine);
+  await a.page.locator("#chat-input").press("Control+Enter");
+  await b.page.locator("#chat-tabs .party.new").click();
+  await b.page.locator("#chat-log .party").filter({hasText:teamLine}).waitFor();
+  assert.equal(await a.page.locator("#chat-tabs .general.on").count(),1);
+  await a.page.locator("#chat-tabs .party").click();
+  await a.page.locator("#chat-log .party.self").filter({hasText:teamLine}).waitFor();
+  await b.page.locator("#chat-input").fill("只有隊友收到");
+  await b.page.locator("#chat-input").press("Enter");
+  await a.page.locator("#chat-log .party").filter({hasText:"只有隊友收到"}).waitFor();
+  for(const p of [a.page,b.page]) {
+    await p.locator("#chat-tabs .general").click();
+    await p.locator("#chat-input").blur();
+    assert.equal(await p.locator("#chat-log").getByText(teamLine,{exact:false}).count(),0);
+  }
+  assert.equal(await observer.page.locator("#chat-tabs .party").count(),0);
+  assert.ok(!JSON.stringify(townBus?.packets??[]).includes(teamLine));
+  report.southGateTeamChat=true;
   await a.page.screenshot({path:fileURLToPath(new URL("party-window-desktop.png",results)),animations:"disabled"});
   await c.page.screenshot({path:fileURLToPath(new URL("party-window-mobile.png",results)),animations:"disabled"});
   const toggle=a.page.locator('#town-party-window .pw-toggle');
@@ -302,6 +332,8 @@ try{
     const o=observer.page;
     await openPartyUI(observer);await o.locator('[data-party-action="create"]').click();await o.locator('.party-members').waitFor();
     await o.locator('[data-party-action="close"]').click();
+    await o.locator("#chat-tabs .party").click();
+    await o.locator("#chat-input").fill("離隊時清除");
     const leave=o.locator('#town-party-window [data-party-window="leave"]');await leave.waitFor();
     assert.equal((await leave.textContent()).trim(),'退出');
     await leave.click();assert.equal((await leave.textContent()).trim(),'確定退出？');
@@ -311,6 +343,8 @@ try{
     await leave.click();await leave.click();
     await o.locator('#town-party-window').waitFor({state:'hidden'});
     assert.equal((await o.locator('#town-party').textContent()).trim(),'組隊');
+    assert.equal(await o.locator("#chat-tabs .party").count(),0);
+    assert.equal(await o.locator("#chat-input").inputValue(),"");
     report.partyWindowLeave=true;
   }
   report.partyWindow=true;
@@ -381,8 +415,10 @@ try{
     const {chat,skills,toggle,hud}=await c.page.evaluate(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return{x:r.x,y:r.y,right:r.right,bottom:r.bottom};};return{chat:rect("lobby-chat"),skills:rect("skillbar"),toggle:rect("chat-toggle"),hud:rect("basic-info")};});
     assert.ok(chat.bottom<=skills.y,`chat clears the skill bar (${label})`);
     assert.ok(chat.y>hud.bottom,`chat stays below the top HUD (${label})`);
-    // The lifted chat leaves the corner beside the centred skill bar free for its toggle.
-    assert.ok(toggle.y>=chat.bottom&&toggle.right<=skills.x&&toggle.bottom>skills.y,`chat toggle sits in the bottom-left corner (${label})`);
+    assert.ok(toggle.x>=chat.x && toggle.right<=chat.right && Math.abs(toggle.y-chat.y)<2 && toggle.bottom<=chat.bottom,
+      `the collapse control sits in the chat header (${label})`);
+    const team=await c.page.locator('#run-party').boundingBox(), timer=await c.page.locator('#timer-box').boundingBox();
+    assert.ok(team.y>=timer.y+timer.height, 'party members must not cover the clock');
   };
   assert.equal(await c.page.evaluate(()=>document.documentElement.classList.contains("touch")),true,"mobile client uses the touch layout");
   await c.page.locator('#chat-input').focus();await c.page.waitForTimeout(50);
@@ -391,7 +427,8 @@ try{
   await c.page.locator('#chat-input').blur();
   await c.page.locator('#chat-toggle').click();await c.page.locator('#lobby-chat.collapsed').waitFor({state:'attached'});
   const collapsed=await c.page.evaluate(()=>({toggle:document.getElementById("chat-toggle").getBoundingClientRect().toJSON(),skills:document.getElementById("skillbar").getBoundingClientRect().toJSON()}));
-  assert.ok(collapsed.toggle.bottom<=collapsed.skills.y||collapsed.toggle.right<=collapsed.skills.x,"collapsed chat toggle clears the skill bar");
+  const items=await c.page.locator('#runitems').boundingBox();
+  assert.ok(collapsed.toggle.x<=16 && collapsed.toggle.bottom<=items.y && items.y<=collapsed.skills.y,"collapsed chat toggle stays above both bars on the left");
   await c.page.locator('#chat-toggle').click();await c.page.locator('#lobby-chat:not(.collapsed)').waitFor();
   await c.page.evaluate(()=>window.dispatchEvent(new Event("resize")));await c.page.waitForTimeout(50);
   await chatBelowHud("reopened");
@@ -406,7 +443,11 @@ try{
     assert.ok(box.x+box.width<=skills.x||box.x>=skills.x+skills.width||box.y+box.height<=skills.y);
     if(label==='landscape')assert.ok(box.x<size.width/2&&box.x+box.width<=skills.x,'landscape chat sits bottom left, beside the skill bar');
     const toggle=await c.page.locator('#chat-toggle').boundingBox();
-    assert.ok(toggle.x<=16&&toggle.x+toggle.width<=skills.x&&toggle.y+toggle.height>skills.y&&(toggle.x+toggle.width<=box.x||toggle.y>=box.y+box.height),`chat toggle sits in the bottom-left corner (${label})`);
+    if(label==='landscape'){
+      assert.ok(toggle.x>=box.x&&toggle.x+toggle.width<=box.x+box.width&&Math.abs(toggle.y-box.y)<2,'collapse control stays in phone chat header');
+    }else{
+      assert.ok(toggle.x<=16&&toggle.x+toggle.width<=skills.x&&toggle.y+toggle.height>skills.y&&(toggle.x+toggle.width<=box.x||toggle.y>=box.y+box.height),'tablet keeps its bottom-left toggle');
+    }
     await c.page.screenshot({path:fileURLToPath(new URL(`party-combat-${label}.png`,results)),animations:'disabled'});
   }
   await c.page.setViewportSize({width:390,height:844});
@@ -566,6 +607,9 @@ try{
   const inventories=await Promise.all(people.map(person=>person.page.evaluate(()=>window.__partyTest.character().inventory.length)));
   // Catalog bindings are module-scoped; expose only the two fixture IDs through the existing test hook.
   const lootCatalog=await host.page.evaluate(()=>window.__partyTest.lootCatalog());
+  await c.page.locator('#minimap-toggle').tap();
+  assert.equal(await c.page.locator('#minimap canvas').isVisible(),false);
+  assert.equal(await a.page.locator('#minimap canvas').isVisible(),true,"Minimap visibility is local to each player");
   for(const [kind,id] of [['loot',1101],['card',lootCatalog.card],['egg',lootCatalog.egg]]){
     await host.page.evaluate(({kind,id})=>window.__partyTest.world().coop.lootRoll(kind,id,0),{kind,id});
     // Shared drops land in the top-right feed without pausing anyone.
@@ -577,6 +621,10 @@ try{
     }
   }
   for(const person of people)assert.equal(await person.page.locator('#party-loot-feed .party-loot').count(),3);
+  const lootTop=await c.page.locator('#party-loot-feed').evaluate(feed=>feed.getBoundingClientRect().top);
+  assert.ok(lootTop>=await c.page.locator('#timer-box').evaluate(timer=>timer.getBoundingClientRect().bottom));
+  await c.page.locator('#minimap-toggle').tap();
+  assert.ok(await c.page.locator('#party-loot-feed').evaluate((feed,y)=>feed.getBoundingClientRect().top>y,lootTop));
   report.sharedLootCornerFeed=true;
   const receipt=report.sharedReceipts.find(item=>item.kind==='loot');
   await host.page.evaluate(loot=>window.__partyTest.world().coop.link.shareLoot(loot),receipt);await host.page.waitForTimeout(150);
