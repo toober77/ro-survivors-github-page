@@ -79,6 +79,17 @@ try {
   const labels = await page.locator("#save-transfer-actions button").allInnerTexts();
   assert.deepEqual(labels, ["匯出存檔", "匯入存檔", "上傳到雲端", "從雲端下載", "雲端設定", "存檔紀錄", "PVP 配置", "登入／雲端存檔", "好友", "公會"]);
   const dialogText = () => page.locator("#npc-dialog:not(.hidden)").innerText();
+  // 上游 2.5 起本機進度存在 IndexedDB（save-storage.js 的 progressStorage），不再放在 localStorage。
+  const readCharacters = () => page.evaluate(async () => {
+    const {progressStorage} = await import("./save-storage.js");
+    const {saveKey} = await import("./save-slots.js");
+    return progressStorage.getItem(saveKey("ro-survivors.characters.v1"));
+  });
+  const clearProgress = () => page.evaluate(async () => {
+    const {progressStorage} = await import("./save-storage.js");
+    for (const key of [...progressStorage.keys()]) progressStorage.removeItem(key);
+    await progressStorage.flush?.();
+  });
   const press = label => page.locator("#npc-options button", { hasText: label }).click();
 
   // 沒有 token：引導到設定
@@ -140,6 +151,7 @@ try {
   await page.evaluate(() => {
     for (const key of Object.keys(localStorage)) if (key !== "ro-survivors.cloud-token.v1" && key.startsWith("ro-survivors.")) localStorage.removeItem(key);
   });
+  await clearProgress();
   await page.click("#save-cloud-download");
   await page.waitForSelector("#npc-options button:has-text('備份並匯入')");
   const preview = await dialogText();
@@ -154,13 +166,18 @@ try {
   await press("備份並匯入");
   await page.waitForSelector("#npc-dialog:not(.hidden) #npc-text:has-text('存檔已匯入')");
   await press("確定");
-  const restored = JSON.parse(await page.evaluate(() => localStorage.getItem("ro-survivors.characters.v1")));
+  const restored = JSON.parse(await readCharacters());
   assert.equal(restored[0].name, "雲端測試");
 
   // 雲端下載：不備份直接匯入。先放一個不同的本機角色，再從雲端下載。
   const localCharacter = JSON.stringify([{ ...character, id: "local-test", name: "本機角色" }]);
-  const setLocalCharacter = () => page.evaluate(value => localStorage.setItem("ro-survivors.characters.v1", value), localCharacter);
-  const localName = async () => JSON.parse(await page.evaluate(() => localStorage.getItem("ro-survivors.characters.v1")) ?? "[]")[0]?.name;
+  const setLocalCharacter = () => page.evaluate(async value => {
+    const {progressStorage} = await import("./save-storage.js");
+    const {saveKey} = await import("./save-slots.js");
+    progressStorage.setItem(saveKey("ro-survivors.characters.v1"), value);
+    await progressStorage.flush?.();
+  }, localCharacter);
+  const localName = async () => JSON.parse(await readCharacters() ?? "[]")[0]?.name;
   const downloads = [];
   page.on("download", item => downloads.push(item.suggestedFilename()));
 
