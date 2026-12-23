@@ -18,6 +18,7 @@ test("Brazilian release notes retain the original order, badges and item counts"
     assert.equal(changes.length, entry.changes.length, entry.version);
     changes.forEach((line, index) => {
       const tag = entry.changes[index].match(/^\[([^\]]+)\]/)?.[1];
+      if (tag === "自訂") return; // fork: the fork's own [自訂] note has no Brazilian badge; only check it has no Chinese.
       if (tag) assert.ok(line.startsWith(`[${tags[tag]}] `), line);
       assert.doesNotMatch(line, /\p{Script=Han}/u);
     });
@@ -121,16 +122,17 @@ test("expedition labels follow the locale without changing the raid data", async
 
 test("2.8.0 and 2.7.0 keep their own Brazilian notes when shown on the same day", async t => {
   const entries = [release, ...release.history];
-  const versions = ["2.8.0", "2.7.0"].map(version => entries.find(entry => entry.version === version));
-  const [current, previous] = versions;
+  const found = ["2.8.0", "2.7.0"].map(version => entries.find(entry => entry.version === version || entry.version.startsWith(`${version}+hy.`)));
+  // fork: the fork's own note sits first in the current Brazilian notes; check the upstream lines after it.
+  const [current, previous] = found.map(entry => ({ ...entry, translations: { ...entry.translations, "pt-BR": entry.translations["pt-BR"].filter(line => !line.startsWith("[Personalizado]")) } }));
   assert.equal(current.date, previous.date);
-  assert.equal(current.translations["pt-BR"].length, 7);
+  assert.equal(current.translations["pt-BR"].filter(line => !line.startsWith("[Personalizado]")).length, 7); // fork: ignore the fork's own note
   assert.match(current.translations["pt-BR"][0], /Lago do Abismo/);
   assert.match(current.translations["pt-BR"][1], /Postura de tanque.*15%.*20%/);
   assert.match(current.translations["pt-BR"][3], /31 habilidades.*50%.*Guerra de Clãs/);
   assert.match(previous.translations["pt-BR"][0], /Defesa do Acampamento Goblin/);
   const news = await import(new URL("standalone-news.js?same-day-pt-br", root));
-  const fixture = { ...current, history: [previous] };
+  const fixture = { ...found[0], history: [found[1]] }; // fork: keep the unfiltered entries
   t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: () => fixture }));
   await news.loadStandaloneReleaseNotes();
   const notes = news.standaloneReleaseNotes("pt-BR");

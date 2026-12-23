@@ -13,6 +13,7 @@
   ],
   "translations": {
     "pt-BR": [
+      "[Personalizado] Carregamento inicial otimizado: os arquivos do jogo passam a ser baixados novamente de forma automática e com limite de downloads simultâneos, reduzindo a chance de travar no carregamento quando a conexão do celular está instável.",
       "[Novo] Grande expedição ao Lago do Abismo: entre em “Masmorra especial” e explore a caverna subterrânea a sós ou em um grupo de até 5 jogadores, sem requisitos de entrada. Enfrente Acidus Dourado, Hidrolancer e Detardeurus, um por andar. Escolha entre três dificuldades e velocidades de 1× a 3×. O jogo não salva durante a expedição. Se fechar a página, você perderá tudo o que ganhou nessa partida.",
       "[Novo] Postura de tanque: na grande expedição, o chefe persegue quem gera mais ameaça. Qualquer classe pode ativar a postura antes de partir. Ela multiplica a ameaça por 5 e reduz o dano recebido em 15% e o dano causado em 20%. Provocar, da linha de Espadachim, e Grito de Guerra, do Ferreiro, atraem o chefe por 5 segundos.",
       "[Novo] Cartas do Lago do Abismo: chegaram 9 cartas. A Carta Detardeurus reduz em 10% o dano mágico recebido. Ao sofrer dano mágico, você também tem 5% de chance de ficar imune a esse tipo de dano por 2 segundos.",

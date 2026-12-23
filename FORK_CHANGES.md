@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`2.6.0+hy.1`（上游 2.6.0 ＋ fork 第 1 次修改）。
+- 目前版本：`2.8.0+hy.1`（上游 2.8.0 ＋ fork 第 1 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -82,7 +82,13 @@
 | `package.json` | 新增 script `"test:cloud"`。 |
 | `ro-survivors-frontend-2026-12-02/release.json` | `"version"` 改成 fork 版號（例如 `1.6.0+hy.1`），並在 `"changes"` 最前面加上 `[自訂]` 開頭的說明。上游每次發版都會改這個檔案，**合併後要重新套用 fork 版號**。 |
 | `README.md` | 在存檔說明段落加一條「雲端存檔（GitHub Gist）」說明。 |
+| `tests/standalone-pt-br.test.mjs` | 上游 2.7／2.8 的測試。fork 做了最小調整，讓它接受 fork 版號 `+hy.N` 和 `[自訂]` 說明（見 3.5）。 |
 | `tests/startup-recovery-browser.mjs` | 上游 2.0 的測試。fork 在 `verifyBattleRecovery` 加了一段 `addInitScript`：攔截 `window.fetch` 的設定，如果遊戲裝上 fork 的重試包裝（帶 `__roOriginalFetch`），就改回原本的 `fetch`。原因是這個測試要故意讓素材請求失敗 2 次來檢查遊戲自己的錯誤對話框，而 fork 的自動重試會把這些失敗吃掉。2.2.0 把 `fetch-retry.js` 改成內嵌後，原本「把 `fetch-retry.js` 換成空檔」的做法失效，所以改成這個做法。 |
+
+### 3.5 上游 2.8 新增的巴西葡萄牙文更新說明與 fork 版號
+
+- 上游 2.7／2.8 在 `release.json` 加上 `translations["pt-BR"]`，內容和 `changes` 逐行對應。fork 在 `changes` 最前面加了 `[自訂]` 行，所以也要在 `translations["pt-BR"]` 最前面加一行對應的葡萄牙文 `[Personalizado] …`，否則葡萄牙文說明會錯位一行，最後一行退回中文。
+- 上游測試 `tests/standalone-pt-br.test.mjs` 會檢查翻譯行數和標籤，並用 `version === "2.8.0"` 找目前版本。fork 做了最小調整：`[自訂]` 行不檢查巴西標籤（仍檢查沒有中文）、找版本時接受 `2.8.0+hy.N`、計算上游翻譯行數時略過 `[Personalizado]` 行。之後合併時，如果上游改了這個測試，要保留這幾處調整。
 
 查看目前 fork 和上游的差異：
 
@@ -148,3 +154,4 @@ git diff <上游 commit> HEAD --stat
 | 2026-12-18 | 2.2.0 | 合併上游 2.2.0（`2284125`，含 2.1.0、2.2.0 與 12/18 00:16 的組隊戰利品結算修正）。衝突檔案：`README.md`（取上游新版存檔說明，補回 Gist 雲端存檔那條）、`index.html`（保留 fork 的 `fetch-retry` 載入，並保留上游新增的 `standalone-phone.js`）、`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（保留上游 2.1 官方帳號雲端存檔的改動，再接回 Gist 雲端存檔與「直接匯入（不備份）」）。上游 2.1 新增官方「登入／雲端存檔」（按鈕 `#save-cloud`，localStorage 鍵 `ro-survivors.cloud-auth.v1:…`），和 Gist 雲端存檔（`#save-cloud-upload/download/settings`，鍵 `ro-survivors.cloud-token.v1`、`ro-survivors.cloud-gist.v1`）的 ID 與鍵都不衝突；手機版兩者都在頂部「存檔」面板裡。Gist 匯入也會觸發上游的 `ro-local-save-replaced`，登入官方帳號時官方雲端同步會把它當成一次匯入，要求玩家決定保留哪一份。為了符合首頁請求數上限 125：`fetch-retry.js` 改為內嵌，`save-cloud.js` 改為按需載入並拿掉它的 `data-startup-module` preload。更新 `tests/fetch-retry.test.mjs`、`tests/startup-recovery-browser.mjs`、`tests/save-cloud-browser.mjs`（按鈕清單多了上游的登入／雲端存檔、好友、公會）。主程式檔名仍是 `build/main-B5fPZH1M.js`，素材路徑仍是 `assets/...`。 |
 | 2026-12-20 | 2.4.0 | 合併上游 2.4.0（`6e047ab`，含 2.3.0、2.4.0 與之後的分站登入修正）。衝突檔案：`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（`installSaveTransfer` 同時保留 fork 的 `cloud` 參數與上游新增的 `pauseProgressSync`；`importSave` 保留 fork 的「直接匯入（不備份）」分支，備份分支改用上游新的 `() => prefix === savePrefix() && isSelecting()` 檢查）。`index.html`、`standalone-content.css`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個 Gist 雲端按鈕等都還在。上游 2.3 把訪客與各帳號進度分開存（`save-slots.js` 的 `savePrefix()`），`save-transfer.js` 的 `readProgress`／`replaceProgress` 會自動加上目前存檔槽的前綴，Gist 雲端存檔透過這兩個函式讀寫，因此上傳、下載的是目前使用中的那份進度，不需另外修改。上游改了檔案匯入的寫法（讀檔後確認存檔槽沒變才預覽），fork 測試 `tests/save-cloud.test.mjs` 的字串比對已配合放寬，仍確認檔案匯入一定會備份。主程式檔名仍是 `build/main-B5fPZH1M.js`，素材路徑仍是 `assets/...`。 |
 | 2026-12-22 | 2.6.0 | 合併上游 2.6.0（`8ff255c4`，含 2.5.0、2.6.0）。衝突檔案：`index.html`（上游在同一個位置新增內嵌的啟動載入看門狗 `window.roBoot`；保留 fork 內嵌的 `fetch-retry` 並補上它的 `</script>`，接著放上游的 `roBoot` 腳本，兩者都在 `standalone-phone.js` 與主程式之前）、`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（`importSave` 保留 fork 的 `{backup: false}` 選項與標題覆寫，備份分支改用上游新的 `await applySave(...)` 與 `replacementError`）。上游 2.5 把本機進度從 localStorage 搬到 IndexedDB（`save-storage.js` 的 `progressStorage`），fork 的「直接匯入（不備份）」改為 `await replaceProgress(progressStorage, previous, save.data, stillCurrent)`，Gist「上傳到雲端」改讀 `readProgress(progressStorage)`，否則會讀寫到已搬走的舊 localStorage。fork 瀏覽器測試 `tests/save-cloud-browser.mjs` 原本直接讀寫 localStorage 裡的角色資料，已改成透過 `progressStorage` 讀寫。其他 fork 檔案自動合併成功。 |
+| 2026-12-23 | 2.8.0 | 合併上游 2.8.0（`daa21bbf`，含 2.7.0、2.8.0），合併 commit `58e382a0`。衝突檔案只有 `release.json`（取上游後套 fork 版號 `2.8.0+hy.1` 與 `[自訂]` 行）。`index.html`、`save-transfer.js`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個雲端按鈕、Gist 延遲載入、「直接匯入（不備份）」、`serve_local.py` CSP、`test:cloud` 都保留。上游 2.7 改了 `save-storage.js`（寫入失敗時重新開啟 IndexedDB 再試一次，新增 `progressSaved()` 給更新前檢查用）和官方 `cloud-save.js`（進度還沒寫入磁碟前不記錄同步版本），但沒改 `save-transfer.js`，fork 的匯入和 Gist 程式透過 `progressStorage` 讀寫，自動受惠於寫入重試，不需調整。上游把首頁請求數上限從 127 提高到 130，fork 實測 130/130。上游新增巴西葡萄牙文更新說明，`npm test` 有 2 個 `tests/standalone-pt-br.test.mjs` 測試因 fork 版號和 `[自訂]` 行失敗，已在 `release.json` 補上 `[Personalizado]` 葡萄牙文行並最小調整該測試（見 3.5）。核心測試：`npm test` 1284/1284、`test:cloud` 17/17 加瀏覽器檢查通過、fetch-retry 9/9、`test:startup` 通過（130/130）。 |
