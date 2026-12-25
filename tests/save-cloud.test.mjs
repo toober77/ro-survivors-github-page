@@ -207,18 +207,28 @@ test("cloud settings never use a key that the save export would pick up", () => 
   }
 });
 
-test("the no-backup import is offered only by the cloud download preview", async () => {
+test("cloud download confirms once without local backup while file import still backs up", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../ro-survivors-frontend-2026-12-02/save-transfer.js", import.meta.url), "utf8");
-  // 檔案匯入（input.onchange）經 previewText 走沒有額外按鈕的 preview，一定會先備份
-  // （上游 1.7 起備份改寫入存檔紀錄）。
+  // 檔案匯入（input.onchange）經 previewText 走預設 preview，維持先備份。
   const fileImport = source.slice(source.indexOf("input.onchange"));
   assert.match(fileImport, /previewText\(await file\.text\(\)\);|const text = await file\.text\(\);\s*if \(savePrefix\(\) === prefix\) previewText\(text\);/);
   assert.doesNotMatch(fileImport, /backup:\s*false/);
   assert.match(source, /function previewText\(text\) \{[\s\S]*?preview\(save, false\);/);
-  // 只有雲端下載的預覽加上「直接匯入（不備份）」，而且要先經過確認步驟。
-  assert.equal((source.match(/extraButtons:/g) ?? []).length, 1);
-  assert.match(source, /function previewCloudDownload[\s\S]*?extraButtons: \[\{label: noBackupLabel\(\), danger: true, run: \(\) => confirmImportWithoutBackup/);
-  assert.match(source, /本機進度會被取代且不會備份，確定嗎？/);
-  assert.match(source, /label: noBackupLabel\(\), run: \(\) => importSave\(save, \{backup: false, title: downloadTitle\(\)\}\)/);
+  // 雲端下載單次確認直接覆蓋（不備份），不再有第二層確認對話框。
+  assert.doesNotMatch(source, /confirmImportWithoutBackup/);
+  assert.match(source, /function previewCloudDownload[\s\S]*?warningText:[\s\S]*?不(?:會建立)?本機備份[\s\S]*?importSave\(save, \{backup: false, title: downloadTitle\(\)\}\)/);
+});
+
+test("findRestoreTarget matches the active character by id first, then by name", async () => {
+  const { findRestoreTarget } = await import("../ro-survivors-frontend-2026-12-02/save-cloud-ui.js");
+  const chars = [
+    { id: "c1", name: "初心者A", slot: 0 },
+    { id: "c2", name: "劍士B", slot: 1 },
+  ];
+  assert.equal(findRestoreTarget(chars, { id: "c2", name: "舊名", slot: 0 })?.id, "c2");
+  assert.equal(findRestoreTarget(chars, { id: "missing", name: "初心者A", slot: 1 })?.id, "c1");
+  assert.equal(findRestoreTarget(chars, { id: "missing", name: "不存在", slot: 0 }), null);
+  assert.equal(findRestoreTarget([], { id: "c1", name: "初心者A", slot: 0 }), null);
+  assert.equal(findRestoreTarget(chars, null), null);
 });

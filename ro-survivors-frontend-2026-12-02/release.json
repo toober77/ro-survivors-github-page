@@ -1,8 +1,8 @@
 {
-  "version": "2.8.0+hy.1",
+  "version": "2.8.0+hy.2",
   "date": "2026 年 12 月 23 日",
   "changes": [
-    "[自訂] 啟動載入優化：素材下載加上自動重試與同時下載數限制，降低手機網路不穩時卡在載入的機率。",
+    "[自訂] 雲端存檔體驗優化（上傳轉圈與進度條、下載單次確認直接覆蓋、進城後右上角 Restore 快速還原並自動回到當前角色）與啟動載入重試優化。",
     "[新增] 大型遠征(測試)・深淵湖地下洞穴：到「特殊副本」即可挑戰，1～5 人都能參加，沒有入場門檻。三層樓依序迎戰俄希托斯、三頭龍與迪塔勒泰晤勒斯，可選三種難度和 1～3 倍速。中途不會存檔，關閉網頁會失去這次收穫。",
     "[新增] 坦克姿態：大型遠征的頭目會追擊仇恨最高的人。所有職業都能在出發前勾選坦克姿態，仇恨提高為 5 倍、承受傷害 -15%，但造成的傷害 -20%。劍士系的挑釁和鐵匠的大聲吶喊也能引開頭目 5 秒。",
     "[新增] 深淵湖卡片：新增 9 張卡片。迪塔勒泰晤勒斯卡片可減少 10% 魔法傷害，受到魔法傷害時還有 5% 機率在 2 秒內免疫魔法傷害。",
@@ -13,7 +13,7 @@
   ],
   "translations": {
     "pt-BR": [
-      "[Personalizado] Carregamento inicial otimizado: os arquivos do jogo passam a ser baixados novamente de forma automática e com limite de downloads simultâneos, reduzindo a chance de travar no carregamento quando a conexão do celular está instável.",
+      "[Personalizado] Melhorias no save na nuvem (indicador de progresso no envio, download com confirmação única sem backup local e botão Restore no canto superior direito da cidade) e otimização de carregamento inicial.",
       "[Novo] Grande expedição ao Lago do Abismo: entre em “Masmorra especial” e explore a caverna subterrânea a sós ou em um grupo de até 5 jogadores, sem requisitos de entrada. Enfrente Acidus Dourado, Hidrolancer e Detardeurus, um por andar. Escolha entre três dificuldades e velocidades de 1× a 3×. O jogo não salva durante a expedição. Se fechar a página, você perderá tudo o que ganhou nessa partida.",
       "[Novo] Postura de tanque: na grande expedição, o chefe persegue quem gera mais ameaça. Qualquer classe pode ativar a postura antes de partir. Ela multiplica a ameaça por 5 e reduz o dano recebido em 15% e o dano causado em 20%. Provocar, da linha de Espadachim, e Grito de Guerra, do Ferreiro, atraem o chefe por 5 segundos.",
       "[Novo] Cartas do Lago do Abismo: chegaram 9 cartas. A Carta Detardeurus reduz em 10% o dano mágico recebido. Ao sofrer dano mágico, você também tem 5% de chance de ficar imune a esse tipo de dano por 2 segundos.",

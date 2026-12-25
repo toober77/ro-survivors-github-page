@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`2.8.0+hy.1`（上游 2.8.0 ＋ fork 第 1 次修改）。
+- 目前版本：`2.8.0+hy.2`（上游 2.8.0 ＋ fork 第 2 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -47,7 +47,9 @@
 - 在角色選擇畫面的存檔區新增三個按鈕：「上傳到雲端」、「從雲端下載」、「雲端設定」。
 - 使用只有 `gist` 權限的 GitHub token，token 只存在該裝置的瀏覽器（localStorage 鍵 `ro-survivors.cloud-token.v1`，記住的 Gist id 存在 `ro-survivors.cloud-gist.v1`）。
 - 存檔存在使用者帳號下的 secret Gist，檔名 `ro-survivors-save.json`。
-- 從雲端下載時會先預覽，可以選「備份並匯入」，也可以選「直接匯入（不備份）」（會先跳出確認）。從檔案「匯入存檔」時仍然一律先備份。
+- 上傳到雲端時，按鈕顯示旋轉 spinner 與進度條動畫並鎖定避免重複點擊，上傳視窗也會顯示進度條直到完成。
+- 從雲端下載時改為**單次確認直接覆蓋**（不提示本機備份，無第二層確認）；從檔案「匯入存檔」時仍然一律先備份。
+- 進入遊戲城鎮畫面（`#lobby-ui`）後，若已設定 Gist token，右上角會自動顯示 `Restore` 按鈕（由獨立檔案 `save-cloud-ui.js` 動態注入 DOM 與 CSS，不修改 `index.html` 與 `standalone-content.css`，首頁零額外請求）。點擊後會先抓取雲端存檔並顯示**雲端存檔時間**與角色清單，確認後直接覆蓋並自動重新進入當前角色。
 
 ### 3.2 啟動載入優化（素材下載自動重試與並發限制）
 
@@ -65,6 +67,7 @@
 | 檔案 | 用途 |
 | --- | --- |
 | `ro-survivors-frontend-2026-12-02/save-cloud.js` | 雲端存檔的 Gist API 邏輯 |
+| `ro-survivors-frontend-2026-12-02/save-cloud-ui.js` | 雲端存檔載入轉圈／進度條樣式與遊戲城鎮右上角 `Restore` 按鈕（延遲載入，動態注入 DOM 與 CSS） |
 | `ro-survivors-frontend-2026-12-02/fetch-retry.js` | 素材下載的自動重試與並發限制 |
 | `tests/save-cloud.test.mjs` | 雲端存檔單元測試 |
 | `tests/save-cloud-browser.mjs` | 雲端存檔瀏覽器測試 |
@@ -155,3 +158,4 @@ git diff <上游 commit> HEAD --stat
 | 2026-12-20 | 2.4.0 | 合併上游 2.4.0（`6e047ab`，含 2.3.0、2.4.0 與之後的分站登入修正）。衝突檔案：`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（`installSaveTransfer` 同時保留 fork 的 `cloud` 參數與上游新增的 `pauseProgressSync`；`importSave` 保留 fork 的「直接匯入（不備份）」分支，備份分支改用上游新的 `() => prefix === savePrefix() && isSelecting()` 檢查）。`index.html`、`standalone-content.css`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個 Gist 雲端按鈕等都還在。上游 2.3 把訪客與各帳號進度分開存（`save-slots.js` 的 `savePrefix()`），`save-transfer.js` 的 `readProgress`／`replaceProgress` 會自動加上目前存檔槽的前綴，Gist 雲端存檔透過這兩個函式讀寫，因此上傳、下載的是目前使用中的那份進度，不需另外修改。上游改了檔案匯入的寫法（讀檔後確認存檔槽沒變才預覽），fork 測試 `tests/save-cloud.test.mjs` 的字串比對已配合放寬，仍確認檔案匯入一定會備份。主程式檔名仍是 `build/main-B5fPZH1M.js`，素材路徑仍是 `assets/...`。 |
 | 2026-12-22 | 2.6.0 | 合併上游 2.6.0（`8ff255c4`，含 2.5.0、2.6.0）。衝突檔案：`index.html`（上游在同一個位置新增內嵌的啟動載入看門狗 `window.roBoot`；保留 fork 內嵌的 `fetch-retry` 並補上它的 `</script>`，接著放上游的 `roBoot` 腳本，兩者都在 `standalone-phone.js` 與主程式之前）、`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（`importSave` 保留 fork 的 `{backup: false}` 選項與標題覆寫，備份分支改用上游新的 `await applySave(...)` 與 `replacementError`）。上游 2.5 把本機進度從 localStorage 搬到 IndexedDB（`save-storage.js` 的 `progressStorage`），fork 的「直接匯入（不備份）」改為 `await replaceProgress(progressStorage, previous, save.data, stillCurrent)`，Gist「上傳到雲端」改讀 `readProgress(progressStorage)`，否則會讀寫到已搬走的舊 localStorage。fork 瀏覽器測試 `tests/save-cloud-browser.mjs` 原本直接讀寫 localStorage 裡的角色資料，已改成透過 `progressStorage` 讀寫。其他 fork 檔案自動合併成功。 |
 | 2026-12-23 | 2.8.0 | 合併上游 2.8.0（`daa21bbf`，含 2.7.0、2.8.0），合併 commit `58e382a0`。衝突檔案只有 `release.json`（取上游後套 fork 版號 `2.8.0+hy.1` 與 `[自訂]` 行）。`index.html`、`save-transfer.js`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個雲端按鈕、Gist 延遲載入、「直接匯入（不備份）」、`serve_local.py` CSP、`test:cloud` 都保留。上游 2.7 改了 `save-storage.js`（寫入失敗時重新開啟 IndexedDB 再試一次，新增 `progressSaved()` 給更新前檢查用）和官方 `cloud-save.js`（進度還沒寫入磁碟前不記錄同步版本），但沒改 `save-transfer.js`，fork 的匯入和 Gist 程式透過 `progressStorage` 讀寫，自動受惠於寫入重試，不需調整。上游把首頁請求數上限從 127 提高到 130，fork 實測 130/130。上游新增巴西葡萄牙文更新說明，`npm test` 有 2 個 `tests/standalone-pt-br.test.mjs` 測試因 fork 版號和 `[自訂]` 行失敗，已在 `release.json` 補上 `[Personalizado]` 葡萄牙文行並最小調整該測試（見 3.5）。核心測試：`npm test` 1284/1284、`test:cloud` 17/17 加瀏覽器檢查通過、fetch-retry 9/9、`test:startup` 通過（130/130）。 |
+| 2026-12-25 | 2.8.0+hy.2 | 改善 Gist 雲端存檔 UX：新增獨立檔案 `save-cloud-ui.js`（延遲載入，不改 `index.html` 與 `standalone-content.css`），包含：(1) 上傳雲端時按鈕轉圈／進度條鎖定與上傳進度視窗；(2) 雲端下載改為單次確認直接覆蓋（不提示本機備份），檔案匯入維持先備份；(3) 進入遊戲城鎮畫面（`#lobby-ui`）後在右上角顯示 `Restore` 按鈕（有設定 token 才顯示，桌機與手機版皆避開原有按鈕），點擊顯示雲端存檔時間，確認後覆蓋並自動回到當前角色。同步更新 `release.json`（含 `pt-BR`）與 `tests/save-cloud.test.mjs`、`tests/save-cloud-browser.mjs`。 |

@@ -221,6 +221,15 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     });
     return cloudModulePromise;
   }
+  let cloudUi = null;
+  let cloudUiPromise = null;
+  function loadCloudUi() {
+    cloudUiPromise ??= import("./save-cloud-ui.js").then(module => {
+      cloudUi = module;
+      return module;
+    });
+    return cloudUiPromise;
+  }
   const exportButton = document.getElementById("save-export");
   const importButton = document.getElementById("save-import");
   const input = document.getElementById("save-import-file");
@@ -649,7 +658,7 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
     const note = document.createElement("p");
     note.className = "save-warning";
-    note.textContent = translate(
+    note.textContent = remote?.warningText ?? translate(
       "Se guardará la partida actual en el historial y se reemplazará todo el progreso.",
       "Your current save will be backed up in history. All characters and shared progress will be replaced.",
       "確認後會先將目前進度存入「存檔紀錄」，再取代所有角色與共用資料，無法合併。",
@@ -659,20 +668,52 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     body.insertBefore(note, body.firstChild);
   }
 
-  // ---- GitHub Gist 雲端存檔：內容與匯出存檔相同，下載後走同一個預覽、備份並匯入流程 ----
+  // ---- GitHub Gist 雲端存檔：內容與匯出存檔相同；下載單次確認直接覆蓋；進城後由 save-cloud-ui.js 提供 Restore ----
   const needsSettings = new Set(["no-token", "bad-token", "unauthorized", "forbidden"]);
+  const inLobby = () => !document.getElementById("lobby-ui")?.classList.contains("hidden");
+  let lobbyRestore = null;
+  let activeCharacter = null;
+
+  function hasStoredCloudToken() {
+    try { return Boolean(localStorage.getItem("ro-survivors.cloud-token.v1")); }
+    catch { return false; }
+  }
+
+  function captureSelectedCharacter() {
+    const selected = document.querySelector("#slots .slot.selected");
+    if (!selected) return;
+    const slot = Number(selected.dataset.i);
+    if (!Number.isInteger(slot)) return;
+    try {
+      const list = JSON.parse(readProgress(progressStorage).get(charactersKey) ?? "[]");
+      const match = Array.isArray(list) ? list.find(character => character && character.slot === slot) : null;
+      if (match) activeCharacter = {id: match.id, name: match.name, slot: match.slot};
+    } catch { /* ignore malformed progress */ }
+  }
 
   function setCloudDisabled(disabled) {
     for (const button of [uploadButton, downloadButton, settingsButton]) button.disabled = disabled;
   }
 
-  async function withCloud(task) {
+  async function withCloud(task, {button, loadingLabel} = {}) {
     if (cloudBusy) return;
     cloudBusy = true;
     setCloudDisabled(true);
+    let ui = cloudUi;
+    if (button) {
+      button.setAttribute("aria-busy", "true");
+      try {
+        ui ??= await loadCloudUi();
+        ui.setButtonLoading(button, true, loadingLabel);
+      } catch { /* proceed without spinner if UI module fails to load */ }
+    }
     try {
       await task();
     } finally {
+      if (button) {
+        ui?.setButtonLoading(button, false);
+        button.removeAttribute("aria-busy");
+      }
       cloudBusy = false;
       setCloudDisabled(false);
     }
@@ -682,9 +723,9 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     console.error("Cloud save", error);
     const {CloudError, cloudMessages} = cloudModule ?? await loadCloudModule().catch(() => ({}));
     if (!cloudMessages) return showMessage(title, "雲端存檔功能載入失敗，請檢查網路後再試一次。");
-    if (!isSelecting()) return;
+    if (!isSelecting() && !inLobby()) return;
     const message = error instanceof CloudError ? error.message : cloudMessages.failed;
-    if (error instanceof CloudError && needsSettings.has(error.code)) {
+    if (error instanceof CloudError && needsSettings.has(error.code) && isSelecting()) {
       dialog(title, "", [{label: okay()}, {label: settingsTitle(), primary: true, run: () => openSettings()}]);
       const note = document.createElement("p");
       note.textContent = message;
@@ -710,6 +751,7 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
         run: () => {
           try {
             cloud.clearToken();
+            lobbyRestore?.syncVisibility();
             showMessage(settingsTitle(), "已清除這台裝置上的 token。雲端上的存檔不會被刪除。");
           } catch (error) {
             showCloudError(settingsTitle(), error);
@@ -764,6 +806,7 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     try {
       const found = await cloud.verify(value);
       cloud.setToken(value);
+      lobbyRestore?.syncVisibility();
       showMessage(settingsTitle(), found
         ? `Token 已儲存。雲端已有存檔（更新於 ${formatTime(found.updatedAt)}），可以直接按「從雲端下載」。`
         : "Token 已儲存。雲端還沒有存檔，第一次按「上傳到雲端」時會建立一個私人 Gist。");
@@ -774,6 +817,10 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
 
   async function uploadNow(save) {
     try {
+      if (isSelecting()) {
+        const ui = cloudUi ?? await loadCloudUi().catch(() => null);
+        ui?.showCloudProgressDialog(dialog, uploadTitle(), "正在上傳存檔到雲端…");
+      }
       const result = await cloud.upload(JSON.stringify(save, null, 2));
       if (isSelecting()) {
         showMessage(uploadTitle(), `${result.created ? "已建立雲端存檔" : "已更新雲端存檔"}。更新時間 ${formatTime(result.updatedAt)}`);
@@ -798,7 +845,11 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
       const empty = !save.data[charactersKey].length;
       preview(save, true, {
         title: uploadTitle(),
-        confirm: {label: uploadTitle(), primary: true, run: () => void withCloud(() => uploadNow(save))},
+        confirm: {
+          label: uploadTitle(),
+          primary: true,
+          run: () => void withCloud(() => uploadNow(save), {button: uploadButton, loadingLabel: "上傳中…"}),
+        },
         updatedLabel: "雲端目前存檔時間",
         updatedAt: remote?.updatedAt,
         notes: [
@@ -813,6 +864,19 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
   }
 
+  async function fetchValidatedCloudSave() {
+    await loadCloudModule();
+    const remote = await cloud.download();
+    let save;
+    try {
+      save = readSave(remote.text, rules);
+    } catch (error) {
+      console.error("Read cloud save", error);
+      return {corrupted: true, remote};
+    }
+    return {save, remote};
+  }
+
   async function startDownload() {
     let cloudMessages;
     try {
@@ -822,46 +886,94 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
     }
     if (!cloud.getToken()) return openSettings(cloudMessages["no-token"]);
     try {
-      const remote = await cloud.download();
-      let save;
-      try {
-        save = readSave(remote.text, rules);
-      } catch (error) {
-        console.error("Read cloud save", error);
+      const result = await fetchValidatedCloudSave();
+      if (result.corrupted) {
         if (isSelecting()) showMessage(downloadTitle(), "雲端上的存檔格式不相容或已損壞，無法匯入。");
         return;
       }
-      previewCloudDownload(save, remote);
+      previewCloudDownload(result.save, result.remote);
     } catch (error) {
       showCloudError(downloadTitle(), error);
     }
   }
 
-  // 只有「從雲端下載」的預覽提供不備份直接匯入；檔案「匯入存檔」維持一定備份。
-  const noBackupLabel = () => "直接匯入（不備份）";
-
-  function confirmImportWithoutBackup(save, remote) {
-    if (!isSelecting()) return;
-    dialog(downloadTitle(), "", [
-      {label: "返回", run: () => previewCloudDownload(save, remote)},
-      {label: noBackupLabel(), run: () => importSave(save, {backup: false, title: downloadTitle()})},
-    ]);
-    for (const element of document.querySelectorAll("#npc-options button")) {
-      if (element.textContent === noBackupLabel()) element.classList.add("save-danger");
-    }
-    const note = document.createElement("p");
-    note.textContent = "本機進度會被取代且不會備份，確定嗎？";
-    document.getElementById("npc-text").appendChild(note);
-  }
-
+  // fork: 雲端下載單次確認直接覆蓋本機進度，不提示本機備份；檔案「匯入存檔」維持備份流程。
   function previewCloudDownload(save, remote) {
     if (!isSelecting()) return;
     preview(save, false, {
       title: downloadTitle(),
       updatedLabel: "雲端更新時間",
       updatedAt: remote.updatedAt,
-      extraButtons: [{label: noBackupLabel(), danger: true, run: () => confirmImportWithoutBackup(save, remote)}],
+      warningText: "確認後會直接取代目前所有角色與共用資料（不會建立本機備份），無法合併。",
+      confirm: {
+        label: "確認下載並覆蓋",
+        primary: true,
+        run: () => void importSave(save, {backup: false, title: downloadTitle()}),
+      },
     });
+  }
+
+  async function applyLobbyRestoredSave(save) {
+    if (writing) return false;
+    friendGame?.returnToSelect?.();
+    for (let i = 0; i < 30 && !isSelecting(); i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    if (!isSelecting()) {
+      showMessage("雲端還原（Restore）", "無法切換到角色選擇畫面，請先返回角色選擇畫面再從雲端下載。");
+      return false;
+    }
+    const prefix = savePrefix();
+    writing = true;
+    try {
+      const previous = readProgress(progressStorage);
+      const stillCurrent = () => prefix === savePrefix() && isSelecting();
+      if (!stillCurrent()) throw new Error("Progress or active screen changed while restoring");
+      await replaceProgress(progressStorage, previous, save.data, stillCurrent);
+    } catch (error) {
+      console.error("Lobby cloud restore", error);
+      showMessage("雲端還原（Restore）", "無法還原雲端存檔，目前進度未變更。");
+      return false;
+    } finally {
+      writing = false;
+    }
+    window.dispatchEvent(new Event("ro-local-save-replaced"));
+    refresh();
+    return true;
+  }
+
+  async function ensureLobbyRestore() {
+    if (lobbyRestore) {
+      lobbyRestore.syncVisibility();
+      return;
+    }
+    if (!hasStoredCloudToken()) return;
+    try {
+      const ui = await loadCloudUi();
+      lobbyRestore ??= ui.createLobbyRestoreController({
+        dialog,
+        showMessage,
+        formatTime,
+        describeCharacter,
+        downloadCloudSave: async () => {
+          const result = await fetchValidatedCloudSave();
+          if (result.corrupted) {
+            if (inLobby()) showMessage("雲端還原（Restore）", "雲端上的存檔格式不相容或已損壞，無法還原。");
+            return null;
+          }
+          return result;
+        },
+        applyRestoredSave: applyLobbyRestoredSave,
+        getActiveCharacter: () => activeCharacter,
+        hasToken: hasStoredCloudToken,
+        isBusy: () => cloudBusy || writing,
+        showError: showCloudError,
+        charactersKey,
+        runPrefix,
+      });
+    } catch (error) {
+      console.error("Load lobby restore UI", error);
+    }
   }
 
   function updateLabels() {
@@ -968,9 +1080,21 @@ export function installSaveTransfer({translate, dialog, describeCharacter, descr
   copyButton.onclick = () => openCodePanel(copyButton);
   pasteButton.onclick = () => openCodePanel(pasteButton);
   importButton.onclick = () => input.click();
-  uploadButton.onclick = () => void withCloud(startUpload);
-  downloadButton.onclick = () => void withCloud(startDownload);
+  uploadButton.onclick = () => void withCloud(startUpload, {button: uploadButton, loadingLabel: "讀取中…"});
+  downloadButton.onclick = () => void withCloud(startDownload, {button: downloadButton, loadingLabel: "讀取中…"});
   settingsButton.onclick = () => void openSettings();
+  const slotsEl = document.getElementById("slots");
+  if (slotsEl) {
+    new MutationObserver(() => {
+      if (isSelecting()) captureSelectedCharacter();
+    }).observe(slotsEl, {childList: true, subtree: true, attributes: true, attributeFilter: ["class"]});
+  }
+  const lobbyEl = document.getElementById("lobby-ui");
+  if (lobbyEl) {
+    new MutationObserver(() => {
+      if (inLobby()) void ensureLobbyRestore();
+    }).observe(lobbyEl, {attributes: true, attributeFilter: ["class"]});
+  }
   input.onchange = async () => {
     const prefix = savePrefix();
     const file = input.files[0];
