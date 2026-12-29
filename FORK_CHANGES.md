@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`2.8.0+hy.2`（上游 2.8.0 ＋ fork 第 2 次修改）。
+- 目前版本：`2.14.1+hy.1`（上游 2.14.1 ＋ fork 第 1 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -85,7 +85,11 @@
 | `package.json` | 新增 script `"test:cloud"`。 |
 | `ro-survivors-frontend-2026-12-02/release.json` | `"version"` 改成 fork 版號（例如 `1.6.0+hy.1`），並在 `"changes"` 最前面加上 `[自訂]` 開頭的說明。上游每次發版都會改這個檔案，**合併後要重新套用 fork 版號**。 |
 | `README.md` | 在存檔說明段落加一條「雲端存檔（GitHub Gist）」說明。 |
+| `ro-survivors-frontend-2026-12-02/release-translations.json` | 上游 2.10+ 將多語更新說明獨立成此檔。fork 將當期上游版號鍵改為 fork 版號（例如 `2.14.1+hy.1`），並在 `en`、`es`、`pt-BR`、`ja` 最前面加上對應的 fork 說明。 |
 | `tests/standalone-pt-br.test.mjs` | 上游 2.7／2.8 的測試。fork 做了最小調整，讓它接受 fork 版號 `+hy.N` 和 `[自訂]` 說明（見 3.5）。 |
+| `tests/standalone-news.test.mjs` | 最小放寬：略過 `[自訂]` 行的多語標籤檢查。 |
+| `tests/guide.test.mjs` | 最小放寬：查詢圖書館員更新紀錄時去掉版號的 `+hy.N` 後綴。 |
+| `tests/startup-browser.mjs` | 最小放寬：首頁解碼位元組上限由 `9_150_000` 放寬至 `9_180_000`（+30 KB，反映內嵌 `fetch-retry.js`、`save-transfer.js` Gist hook 與自訂更新說明的固定體積；上游本身已達 9,142,371）。 |
 | `tests/startup-recovery-browser.mjs` | 上游 2.0 的測試。fork 在 `verifyBattleRecovery` 加了一段 `addInitScript`：攔截 `window.fetch` 的設定，如果遊戲裝上 fork 的重試包裝（帶 `__roOriginalFetch`），就改回原本的 `fetch`。原因是這個測試要故意讓素材請求失敗 2 次來檢查遊戲自己的錯誤對話框，而 fork 的自動重試會把這些失敗吃掉。2.2.0 把 `fetch-retry.js` 改成內嵌後，原本「把 `fetch-retry.js` 換成空檔」的做法失效，所以改成這個做法。 |
 
 ### 3.5 上游 2.8 新增的巴西葡萄牙文更新說明與 fork 版號
@@ -159,3 +163,4 @@ git diff <上游 commit> HEAD --stat
 | 2026-12-22 | 2.6.0 | 合併上游 2.6.0（`8ff255c4`，含 2.5.0、2.6.0）。衝突檔案：`index.html`（上游在同一個位置新增內嵌的啟動載入看門狗 `window.roBoot`；保留 fork 內嵌的 `fetch-retry` 並補上它的 `</script>`，接著放上游的 `roBoot` 腳本，兩者都在 `standalone-phone.js` 與主程式之前）、`release.json`（取上游後套 fork 版號與 `[自訂]` 行）、`save-transfer.js`（`importSave` 保留 fork 的 `{backup: false}` 選項與標題覆寫，備份分支改用上游新的 `await applySave(...)` 與 `replacementError`）。上游 2.5 把本機進度從 localStorage 搬到 IndexedDB（`save-storage.js` 的 `progressStorage`），fork 的「直接匯入（不備份）」改為 `await replaceProgress(progressStorage, previous, save.data, stillCurrent)`，Gist「上傳到雲端」改讀 `readProgress(progressStorage)`，否則會讀寫到已搬走的舊 localStorage。fork 瀏覽器測試 `tests/save-cloud-browser.mjs` 原本直接讀寫 localStorage 裡的角色資料，已改成透過 `progressStorage` 讀寫。其他 fork 檔案自動合併成功。 |
 | 2026-12-23 | 2.8.0 | 合併上游 2.8.0（`daa21bbf`，含 2.7.0、2.8.0），合併 commit `58e382a0`。衝突檔案只有 `release.json`（取上游後套 fork 版號 `2.8.0+hy.1` 與 `[自訂]` 行）。`index.html`、`save-transfer.js`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個雲端按鈕、Gist 延遲載入、「直接匯入（不備份）」、`serve_local.py` CSP、`test:cloud` 都保留。上游 2.7 改了 `save-storage.js`（寫入失敗時重新開啟 IndexedDB 再試一次，新增 `progressSaved()` 給更新前檢查用）和官方 `cloud-save.js`（進度還沒寫入磁碟前不記錄同步版本），但沒改 `save-transfer.js`，fork 的匯入和 Gist 程式透過 `progressStorage` 讀寫，自動受惠於寫入重試，不需調整。上游把首頁請求數上限從 127 提高到 130，fork 實測 130/130。上游新增巴西葡萄牙文更新說明，`npm test` 有 2 個 `tests/standalone-pt-br.test.mjs` 測試因 fork 版號和 `[自訂]` 行失敗，已在 `release.json` 補上 `[Personalizado]` 葡萄牙文行並最小調整該測試（見 3.5）。核心測試：`npm test` 1284/1284、`test:cloud` 17/17 加瀏覽器檢查通過、fetch-retry 9/9、`test:startup` 通過（130/130）。 |
 | 2026-12-25 | 2.8.0+hy.2 | 改善 Gist 雲端存檔 UX：新增獨立檔案 `save-cloud-ui.js`（延遲載入，不改 `index.html` 與 `standalone-content.css`），包含：(1) 上傳雲端時按鈕轉圈／進度條鎖定與上傳進度視窗；(2) 雲端下載改為單次確認直接覆蓋（不提示本機備份），檔案匯入維持先備份；(3) 進入遊戲城鎮畫面（`#lobby-ui`）後在右上角顯示 `Restore` 按鈕（有設定 token 才顯示，桌機與手機版皆避開原有按鈕），點擊顯示雲端存檔時間，確認後覆蓋並自動回到當前角色。同步更新 `release.json`（含 `pt-BR`）與 `tests/save-cloud.test.mjs`、`tests/save-cloud-browser.mjs`。 |
+| 2026-12-29 | 2.14.1 | 合併上游 2.14.1（`c28f0df4`，含 2.9.0～2.14.1 共 338 個 commit）。僅 `release.json` 發生衝突（取上游 2.14.1 後套 fork 版號 `2.14.1+hy.1` 與 `[自訂]` 行）；`index.html`、`save-transfer.js`、`standalone-content.css`、`serve_local.py`、`package.json`、`README.md`、`tests/standalone-pt-br.test.mjs` 全部自動合併成功。上游將多語更新說明拆至 `release-translations.json`，已把 `2.14.1` 鍵改為 `2.14.1+hy.1` 並補上 `en`/`es`/`pt-BR`/`ja` 的 fork 說明行。確認 `#lobby-ui`、`#lobby-actions`、`#lobby-options`、`#lobby-pvp-build`、`#charselect`、`#slots .slot[data-i]`、`progressStorage` 與手機版 `--ph-top`/`--ph-right` 皆相容，`save-cloud.js`、`save-cloud-ui.js`、`fetch-retry.js` 不需改動。因 fork 版號、`[自訂]` 標籤與首頁解碼位元組上限（上游已用到 9,142,371 / 9,150,000，fork 約 9,171,728），對 `tests/standalone-news.test.mjs`、`tests/guide.test.mjs`、`tests/startup-browser.mjs` 做了最小放寬。核心測試全部通過：首頁請求數 142/142。 |
