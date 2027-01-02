@@ -1,7 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextBattleSpeed, resolveBattleAutoChoice, canSimplifyBattleDrop, battleControlKeys, pickSkillDeity, wantsAutoDeity, wantsAutoSell, readAutoSell } from "../ro-survivors-frontend-2026-12-02/standalone-battle-controls.js";
-import { createBattleEffects, renderWithoutEffects } from "../ro-survivors-frontend-2026-12-02/standalone-battle-effects.js";
+import { nextBattleSpeed, resolveBattleAutoChoice, canSimplifyBattleDrop, battleControlKeys, pickSkillDeity, wantsAutoDeity, wantsAutoSell, readAutoSell, readDropMode } from "../ro-survivors-frontend-2026-12-02/standalone-battle-controls.js";
+import { createBattleEffects, renderWithoutEffects, hiddenFlight, discardBattleVisual } from "../ro-survivors-frontend-2026-12-02/standalone-battle-effects.js";
+
+test("off releases the view and external resources without advancing an animation", () => {
+  const events = [];
+  const fx = {
+    visualOnly: true, update() { assert.fail("hidden animation advanced"); },
+    cancelVisual() { events.push("mesh"); },
+    view: { destroy({children}) { assert.equal(children, true); events.push("view"); } },
+  };
+  assert.equal(discardBattleVisual(fx), true);
+  assert.deepEqual(events, ["mesh", "view"]);
+});
+
+test("hidden projectiles keep their original FX clock and hit on the crossing tick", () => {
+  for (const steps of [[150,149,1], [250,100], [500]]) {
+    let hits = 0;
+    const flight = hiddenFlight({}, 300, () => hits++);
+    assert.equal(discardBattleVisual(flight), false);
+    for (const ms of steps.slice(0,-1)) assert.equal(flight.update(ms), false);
+    assert.equal(hits, 0);
+    assert.equal(flight.update(steps.at(-1)), true);
+    assert.equal(hits, 1);
+  }
+});
 
 function battleEffects(options = {}) {
   const settings = { fxQuality:"high", resolution:"high", fpsCap:false, fpsLimit:60, ...options };
@@ -154,6 +177,25 @@ test("auto choice uses the latest hand and matching item refinements", () => {
     pickChest:(_game,choices)=>{assert.deepEqual(choices,[choice]);return choices[0]},closePicker:()=>closed++,
   }),true);
   assert.equal(picked,choice);assert.equal(closed,1);
+});
+
+test("only the legacy skip switch migrates to compact and new choices persist", () => {
+  const key = "ro-survivors:battle-compact-drops";
+  const saved = new Map([[key, "1"]]);
+  const storage = { getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v) };
+  assert.equal(readDropMode(storage), "compact");
+  assert.equal(saved.get(key), "compact");
+  for (const mode of ["compact", "skip", "off"]) {
+    saved.set(key, mode);
+    assert.equal(readDropMode(storage), mode);
+  }
+  for (const value of [null, "", "0", "invalid"]) {
+    saved.set(key, value);
+    assert.equal(readDropMode(storage), "off");
+  }
+  const blocked = () => { throw Error("blocked"); };
+  assert.equal(readDropMode({ getItem: () => "1", setItem: blocked }), "compact");
+  assert.equal(readDropMode({ getItem: blocked }), "off");
 });
 
 test("drop simplification preserves roll decisions and unlock presentations", () => {

@@ -1,3 +1,4 @@
+import {verifyLegacySave} from "./cloud-legacy-save.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {execFile, execFileSync, spawnSync} from "node:child_process";
@@ -122,6 +123,20 @@ test("v1 → run checkpoints → v1 keeps every field, history, revision and lea
     assert.deepEqual(read(), doc);
     apply("cloud-run-sync");
     assert.deepEqual(read(), doc);
+    apply("cloud-full-transport");
+    const priorSaves = snapshot(), priorHistory = history();
+    for (let i=0; i<2; i++) {
+      for (const name of ["game-security","save-rejections","cloud-warehouse","cloud-bag"]) apply(name);
+      assert.equal(snapshot(), priorSaves);
+      assert.equal(history(), priorHistory);
+      assert.equal(claim().lease_id, lease);
+      assert.equal(claim().warehouseParts, true);
+    }
+    for (const name of ["cloud-full-transport","cloud-warehouse","cloud-bag","cloud-bag-run-sync",
+      "cloud-gear-rollout","cloud-capacity","cloud-full-bag","cloud-legacy-save"]) file(`tests/${name}.sql`);
+    await verifyLegacySave(statement => execFileSync("psql",options,{
+      env,encoding:"utf8",stdio:"pipe",input:statement,maxBuffer:4*1024*1024,
+    }).trim());
   } finally {
     if (started) ctl("-m","fast","stop");
     rmSync(folder, {recursive:true,force:true});

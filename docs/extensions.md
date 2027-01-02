@@ -11,10 +11,10 @@
 
 ```js
 import { fieldStudy } from "./examples/field-study.js";
-const mods = [p2p, fullarea, costumes, guide, pkArena, fieldStudy];
+const mods = [p2p, fullarea, costumes, guide, pkArena, bossEffects, fieldStudy];
 ```
 
-完整實作見 [field-study.js](../ro-survivors-frontend-2026-12-02/extensions/examples/field-study.js)。預設註冊 `p2p`、`fullarea`、`costumes`、`guide` 與 `pk-arena`。網址參數 `?nomod=p2p&nomod=field-study` 可暫時略過指定 ID 的註冊，`?nop2p=1` 也可單獨停用私人廣場。靜態匯入仍會執行，因此模組頂層應避免副作用。若要完全移除程式碼，請同時刪除匯入及清單項目，再移除模組目錄。
+完整實作見 [field-study.js](../ro-survivors-frontend-2026-12-02/extensions/examples/field-study.js)。預設註冊 `p2p`、`fullarea`、`costumes`、`guide`、`pk-arena` 與 `boss-effects`。網址參數 `?nomod=p2p&nomod=field-study` 可暫時略過指定 ID 的註冊，`?nop2p=1` 也可單獨停用私人廣場。靜態匯入仍會執行，因此模組頂層應避免副作用。若要完全移除程式碼，請同時刪除匯入及清單項目，再移除模組目錄。
 
 建議每個 MOD 使用自己的 `extensions/<id>/` 目錄，入口只需匯出含有 `id`、`apiVersion` 與 `hooks` 的物件。重型功能可等玩家操作後再以相對路徑動態匯入。離線清單會自動包含目錄中的 JS、CSS、JSON。請避免從查詢參數讀取模組路徑或執行遠端程式碼。
 
@@ -29,6 +29,10 @@ const mods = [p2p, fullarea, costumes, guide, pkArena, fieldStudy];
 ### 問圖書館員
 
 `guide` 在 Wiki 加入「問圖書館員」一頁，只在繁體中文介面顯示。Wiki 首頁與搜尋結果也有入口。AI 依 Wiki 與目前角色進度回答，每段附上按鈕，直接翻到對應條目，按「返回」回到對話。只有登入的註冊玩家可以發問，頁面會顯示當天剩餘題數。回答來自獨立的問答服務，架設與更新方式見 [server/GAME-GUIDE.md](../server/GAME-GUIDE.md)。網址加上 `?nomod=guide` 即可停用。
+
+### 頭目身上的持續傷害
+
+`boss-effects` 在頭目血條下方顯示自己造成的燃燒、流血與中毒。燃燒會累積，所以顯示剩餘傷害。流血顯示每秒傷害與剩餘秒數，永久傷口沒有秒數。中毒顯示層數與剩餘秒數。手機沒有上方血條，改在頭目頭上顯示簡寫。大型遠征隱藏上方血條，改顯示在頭目狀態面板內；手機的大型遠征不顯示，以免面板增高。公會戰不顯示。網址加上 `?nomod=boss-effects` 即可停用。
 
 ### 單人倍速戰鬥的省效能更新
 
@@ -56,7 +60,7 @@ const mods = [p2p, fullarea, costumes, guide, pkArena, fieldStudy];
 | --- | --- |
 | `ready` | 首頁就緒後收到 `language`，頁面結束時清理。 |
 | `town` | 地圖就緒後收到 `map`、`language`、`say(es, en, zh, pt, ja)`、`addNpc(npc)`、`openStylist(opener, title)` 與 `announce(title, detail)`。`announce` 在南門顯示公告條並寫入自己的聊天列，其他玩家看不到，在噴泉廣場沒有作用。噴泉廣場為 `prontera_plaza`，南門為 `prt_fild08`。一般角色在噴泉廣場另有選用的 `usePlaza`。 |
-| `battle` | 戰鬥建立後收到 `stage`、`job`、`party`、`resumed`、`language` 與 `stats()`。一般戰鬥讀檔與無盡之塔續玩都會將 `resumed` 設為真。呼叫 `stats()` 取得當下的 `time`、`kills`、`level` 快照。 |
+| `battle` | 戰鬥建立後收到 `stage`、`job`、`party`、`resumed`、`language`、`stats()` 與 `bosses()`。一般戰鬥讀檔與無盡之塔續玩都會將 `resumed` 設為真。呼叫 `stats()` 取得當下的 `time`、`kills`、`level` 快照。`bosses()` 依上方血條的順序回傳場上頭目的 `id`、`hp`、`maxHp`、`effects` 與 `note(text)`。`effects` 是自己造成的持續傷害：`burn.left`、`bleed.perSecond`、`bleed.seconds`、`poison.layers`、`poison.seconds`，沒有的項目不會出現。`note(text)` 在頭目頭上的血條加一行短字，傳入空字串即清除。公會戰回傳空陣列。 |
 | `stylist` | 開啟造型師視窗時收到 `opener`（造型師本人為 `stylist`，其他為 `openStylist` 傳入的代號）、`panel`（視窗元素）、`draft`（尚未套用的外觀，可以修改）、`say(es, en, zh, pt, ja)`、`changed()` 與 `useTab(tab)`。修改 `draft` 後呼叫 `changed()`。`tab` 提供 `refresh()`、`note()` 與 `showsCustomLook()`。目前存檔只保留 `costume` 與 `costumeFx` 兩個擴充欄位。關閉視窗時清理。 |
 | `wiki` | 開啟 Wiki 時收到 `language`、`addPage(page)`、`character()` 與 `account()`。關閉 Wiki 時清理。 |
 
@@ -72,6 +76,28 @@ const mods = [p2p, fullarea, costumes, guide, pkArena, fieldStudy];
 
 [內建清單](../ro-survivors-frontend-2026-12-02/extensions/builtins.js) 管理金字塔、獸人村、迷宮森林、吉芬地下密穴及螞蟻地獄的擴充資料。吉芬的掉落依賴迷宮森林，提供跨模組範例。引擎的兩個既有建置檔仍負責串接遊戲狀態與繪圖，不需要為上述擴充點修改它們。
 
+## 季節關卡
+
+一個季節活動是一個物件，放在 `extensions/<id>/index.js`，再加入 [standalone-festivals.js](../ro-survivors-frontend-2026-12-02/standalone-festivals.js) 的 `FESTIVALS`。引擎從這份清單讀取關卡、NPC、轉蛋、招式與天空，新增活動不需要修改引擎。完整範例見[天津跨年祭](new-year-festival.md)。燈籠節與薑餅城雪夜祭早於這個介面，沿用各自的程式碼。
+
+| 欄位 | 約定 |
+| --- | --- |
+| `id`、`stage` | 活動代號與關卡代號。存檔以選關清單的索引記錄進度，新活動一律加在 `FESTIVALS` 最後。 |
+| `map`、`mapName`、`script`、`entry` | 地圖、關卡腳本（波次、頭目、選填的稀有頭目 `rare`、`season: true`）與選關清單的項目。角色經驗照一般關卡給：依同等級關卡設定 `jobCap`、`jobExp` 與 `mobExp`。 |
+| `traits` | 怪物的種族、屬性、體型。怪物本身、譯文與裝備掉落由同一個 MOD 的 `monsters`、`translations`、`gearDrops` 註冊。 |
+| `npc` | 噴泉廣場的位置與圖集。南門的位置加在 `standalone-town-services.js` 的 `TOWN_PLAZA_LAYOUT`。 |
+| `balls`、`ballBosses`、`cosmetics` | 轉蛋。編號接續前一個活動，`standalone-party-protocol.js` 的 `FESTIVAL_BALLS` 也要加上。`ballCards` 選填，沒有時只開出造型。 |
+| `pets` | 選填，`[{ id, egg, petName, scale, bonuses, hint }]`。`id` 是掉蛋的頭目，圖集是 `<id>_pet`，`bonuses` 為 `[能力, 數值]`。蛋只在本關由該頭目掉落。新增後執行 `npm run build:pk-arena`。 |
+| `charm`、`panel` | 保證稀有頭目出現的道具與 NPC 視窗。沒有稀有頭目時省略 `charm`，並設定 `panel.noIncense: true`。`panel.theme` 對應 CSS 的 `[data-festival]`。 |
+| `ritual` | 有稀有頭目時才需要，登場的演出與公告。 |
+| `moves(kit)` | 回傳 `{ moves, phases }`。`kit` 是引擎的招式：`skill`、`scatter`、`grid`、`leap`、`repeat`、`nova`、`cone`、`quadrants`、`zigzag`、`rhythm`、`safeCentre`、`charge`、`summon`、`rings`、`fallenLines`、`vortex`、`fireballs`、`teleport`、`presents`、`sticky`。 |
+| `sky(atmosphere, kit)` | 選填，調整這張地圖的天氣。可設定 `table`、`phase()`、`battleClock(time)` 與 `drawSky(dt, width, height)`。`kit` 提供 `graphics()`、`play()` 與 `weatherFx()`。 |
+| `cues` | 選填，`[{ at, run({ game, announce, text, play }) }]`。戰鬥時間經過 `at` 秒時執行一次，續玩不會重播。 |
+| `wiki` | Wiki 的 `npc`、`stage`、`festival` 三段文字，依序為繁中、英、葡、西、日。 |
+| `itemNames`、`ballSource`、`fragmentSource` | 物品名稱與來源說明。 |
+
+關卡代號也要加入 `PARTY_STAGES` 才能組隊，封面圖放在 `assets/stages/<stage>.jpg`。
+
 ## 自訂戰鬥場景
 
 `townNpcs` 的 `open(context)` 在玩家與 NPC 交談時執行。`context` 提供：
@@ -80,6 +106,7 @@ const mods = [p2p, fullarea, costumes, guide, pkArena, fieldStudy];
 | --- | --- |
 | `language`、`character()` | 目前語言，以及目前角色的 `id`、`name`、`look`、`gearScore`（裝備分數）。 |
 | `solo(title, launch)` | 玩家在隊伍中時提示先離隊，否則呼叫 `launch`。 |
+| `enterMonsterRush` | 未組隊時可呼叫 `enterMonsterRush(teamSize, rules, rushCode, onFailure)`。`teamSize` 為 1 或 2，`rushCode` 為 `pkTag` 格式的房號或 `null`（自動產生）。同房號、同模式會加入既有房間。已在房間內或組隊功能未啟用時，此屬性為 `null`。回傳 `true` 表示已開始連線，失敗時 `onFailure` 會收到提示文字。 |
 | `party()` | 南門隊伍的 `leader`（自己是不是隊長）、`members`（人數）、`trip` 與 `setTrip(trip)`。沒有隊伍或隊伍是 PVP 房間時為 `null`。`setTrip` 只有隊長能用，無法送出時回傳 `false`。 |
 | `showDialog(title, html, buttons)` | 遊戲的對話視窗。`html` 會直接插入頁面，請勿放入玩家輸入的文字。 |
 | `launchScene({ map, bgm, mood, areas, target, loading, title, mount })` | 以目前角色的裝備、卡片、天賦與寵物開啟一場戰鬥。`map` 為 `assets/manifest.json` 中的地圖，`target` 為替身敵人的怪物 ID。內建的 `mod_player` 是中型、無屬性的人形。`mood` 與 `areas` 選填，和關卡腳本相同：場地燈光（例如 `"hall"`），以及小地圖的分區與名稱。無法開啟時回傳 `false`。 |

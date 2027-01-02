@@ -12,6 +12,7 @@ import { verifyTalentGates } from "./talent-gates-browser.mjs";
 import { verifyFalcon } from "./falcon-browser.mjs";
 import { verifyMount } from "./mount-browser.mjs";
 import { verifyStealth } from "./stealth-browser.mjs";
+import { verifyIntDish } from "./int-dish-browser.mjs";
 import { verifyKatarCrit } from "./katar-crit-browser.mjs";
 import { verifyInventoryEquip } from "./inventory-equip-browser.mjs";
 import { verifyCardScores, verifyMonsterCards } from "./monster-cards-browser.mjs";
@@ -55,7 +56,7 @@ window.__roTest={camera:ut,movementScale:pm,skillDeityMinimum:Hu.level,
  Rw,ao,ob,Rk,ub,Lh,ig,kn,X5,LG,Ta,RE,Cn,Qs,ox,I1,e3,sC,MI,Bc,ww,D5,b9,g9,$h,ug,Rc,Lv,
  achievements:aC,saveAchievements:ad,closeStylist:t3,
  talentTreeHtml:FA,talentTooltip:zf,
- skillTooltip:o4,runStats:()=>yt.runStats,
+ skillTooltip:o4,runStats:()=>yt.runStats,chestText:cf,
  showArmorer:VU,openCollection,collectionAdapters,createStandaloneCollectionStore,
  saveLocalJewelSocket,app:Es,scene:()=>re,getWorld:()=>W,close:cl,start:Zi,An,normalizeDifficulty:Sn,
  settle:Pc,hideGameover:()=>ve('gameover'),
@@ -92,7 +93,7 @@ try {
   assert.equal(main.split(petRoll).length-1,1);
   // Deterministically exercise both RNG outcomes without changing production
   // randomness or writing any test controls into the shipped bundle.
-  const bossRoll = "ge() < bossChance", mobRoll = "ge() < ry(id, rate, false)", gearPick = "bP(ge(), weights)";
+  const bossRoll = "ge() < bossChance", mobRoll = "ge() < ry(id, rate, false)", gearPick = "bP(ge(), pool)";
   for (const roll of [bossRoll, mobRoll, gearPick]) assert.equal(main.split(roll).length-1,1);
   const cardRoll="o&&ge()<u&&";
   assert.equal(main.split(cardRoll).length-1,1);
@@ -111,7 +112,7 @@ try {
     .replace(gemRoll,"(window.__roExtraGemRoll??ge()) < chance ? E(M) : 0")
     .replace(bossRoll, "(window.__roGearDropRoll ?? ge()) < bossChance")
     .replace(mobRoll, "(window.__roGearDropRoll ?? ge()) < ry(id, rate, false)")
-    .replace(gearPick, "bP(window.__roGearPick ?? ge(), weights)")
+    .replace(gearPick, "bP(window.__roGearPick ?? ge(), pool)")
     .replace(pullRoll,"const i=(window.__roPullRoll??ge())*Math.PI*2,r=(window.__roPullRoll??ge())*s*.18;");
   await page.route("**/build/main-B5fPZH1M.js", route => route.fulfill({ contentType: "text/javascript", body: instrumented + hook }));
   const ready = async () => {
@@ -262,6 +263,7 @@ try {
   report.secondJobTalents = await verifySecondJobTalents(page);
   console.log("Second job talent checks:", report.secondJobTalents);
   report.katarCrit = await verifyKatarCrit(page);
+  report.intDish = await verifyIntDish(page);
   report.stealth = await verifyStealth(page);
   console.log("Stealth:", JSON.stringify(report.stealth));
 

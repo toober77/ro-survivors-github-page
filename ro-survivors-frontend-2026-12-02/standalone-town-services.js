@@ -14,16 +14,20 @@ export const TOWN_GATE_DX = -4.5;
 // the guard house and the trees beside the gate, leaving the gate path open;
 // players arrive between them, as at the fountain. dir faces the path.
 // The special dungeon NPC stands against the wall behind the festival host.
-// Offset it to the east so the host's label clears its sprite. Santa (the Snow
-// Festival) stands to the host's right, as in the fountain plaza.
+// Offset it to the east so the host's label clears its sprite. The shrine
+// maiden (the New Year Festival) stands to the host's right, as in the fountain
+// plaza.
 export const TOWN_PLAZA_LAYOUT = Object.freeze({
   event: { x: 9, y: -23, dir: 0 },
   festival: { x: 7, y: -18, dir: 1 },
-  xmas: { x: 12, y: -18, dir: 1 },
+  "new-year": { x: 12, y: -18, dir: 1 },
   chronicle: { x: -4, y: -15, dir: 7 },
   captain: { x: 4, y: -15, dir: 0 },
   petkeeper: { x: -9, y: -14, dir: 7 },
   smith: { x: 9, y: -14, dir: 1 },
+  // Stand outside the west arc. Approach closer so a player walking from
+  // the gate stops at the machine instead of in front of the stylist.
+  "card-gacha": { x: -13.75, y: -12.25, dir: 0, approachCells: 1.625 },
   stylist: { x: -11, y: -9, dir: 6 },
   jeweler: { x: 11, y: -9, dir: 2 },
   presets: { x: -9, y: -4, dir: 5 },
@@ -108,6 +112,8 @@ export function mountTownServices({ lobby, area, services, context = {} }) {
     const npc = lobby.npcs.find(value => value.id === service.id);
     // A sprite sheet or look that failed to load leaves that service out.
     if (!npc) continue;
+    const { approachCells } = service.position ?? TOWN_SERVICE_LAYOUT[service.id];
+    if (approachCells) npc.approachDistance = approachCells * area.cellSize;
     const choose = event => {
       if (event.type === "keydown" && !["Enter", " "].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation(); lobby.moveTo(npc.x, npc.y);

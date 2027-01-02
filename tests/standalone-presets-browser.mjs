@@ -22,6 +22,12 @@ const url = await new Promise((resolve, reject) => {
 // Only test responses expose these helpers; the shipped bundle has no test API.
 const hook = `
 window.__presetTest={
+ staleHero:async id=>{
+  const hero=st(id);hero.fromNewerVersion=[1];
+  await OB(id,3,v9(hero));io(hero);
+  const saved=st(id);return [saved.presets.length,saved.fromNewerVersion];
+ },
+ older(id){const hero=Tn().find(hero=>hero.id===id);delete hero.presets;sd([hero]);},
  open:id=>k9(id,()=>{}), state:id=>v9(st(id)), list:NB, remove:ZI, reset:eR,
  make(id,slot){
   const c={...OI('swordsman'),id,name:id,slot,job:'swordsman',
@@ -63,6 +69,26 @@ window.__presetTest={
    const hero=st("preset-knight"),loadout=yg(hero);
    return {branches:chosenSpecializations(hero),talents:hero.talents,learned:loadout.learned,
      advanced:loadout.advancedSkills,seals:hero.sealedSkills,kafra:Ho(),capacity:Yu(wa(),skillSealPerk.id)};
+ },
+ // Four katars were daggers before: old saves and presets can pair one with a shield or a second weapon.
+ oldKatars(job){
+   const id="preset-"+job;
+   io({...OI(job,true),id,slot:2,name:job,job,promotion:job==="thief"?undefined:job,level:99,jobLevel:50,
+     look:{gender:"m",hair:1,hairColor:0,cloth:0},record:II(),createdAt:Date.now()});
+   // The bag is shared, so each job brings its own three pieces.
+   const hero=st(id),ids={dagger:1207,katar:1265,shield:2104},own=name=>job+"-"+name,name=uid=>uid?.replace(job+"-","");
+   for(const [key,item] of Object.entries(ids))hero.inventory.push({...Lh(item,ig(item,4)),uid:own(key),quality:4,tier:4,affixes:[],cards:[4035]});
+   io(hero);
+   // Name a starter weapon by its item, since it has a random uid.
+   const now=()=>{const {equipped,inventory}=st(id),main=inventory.find(item=>item.uid===equipped.weapon);
+     return [ids[name(equipped.weapon)]?name(equipped.weapon):main?.itemId,name(equipped.shield)];};
+   const worn=(weapon,shield)=>{
+     const all=Tn();all.find(h=>h.id===id).equipped={weapon:own(weapon),shield:own(shield)};sd(all);
+     return [...now(),Object.keys(ids).every(key=>st(id).inventory.find(item=>item.uid===own(key))?.cards[0]===4035)];};
+   const preset=(weapon,shield)=>{const c=st(id),notes=w9(c,{...v9(c),e:{weapon:[own(weapon),ids[weapon]],shield:[own(shield),ids[shield]]}});
+     return [...now(),notes.length];};
+   return {saves:[worn("katar","shield"),worn("dagger","katar"),worn("dagger","shield")],
+     presets:[preset("katar","shield"),preset("dagger","katar"),preset("dagger","shield")]};
  },
  async expedition(){
    cl();
@@ -123,6 +149,7 @@ try {
   await open("preset-alice");
   assert.equal(await page.locator("#ps-list [data-save]").count(), 5);
   assert.match(await page.locator("#ps-note").innerText(), /5 組預設組合/);
+  assert.match(await page.locator("#ps-note").innerText(), /登入後會存到雲端/);
   assert.match(await page.locator("#ps-note").innerText(), /專精.*技能封印/);
 
   await context.setOffline(true);
@@ -257,27 +284,60 @@ try {
   assert.deepEqual(await load(4), current, "old job presets cannot change the new job's build or seals");
   await close();
   report.specializationsAndSeals = true;
+  assert.deepEqual(await page.evaluate(() => window.__presetTest.oldKatars("assassin")), {
+    saves: [["katar", undefined, true], ["dagger", undefined, true], ["dagger", "shield", true]],
+    presets: [["katar", undefined, 1], ["dagger", undefined, 1], ["dagger", "shield", 0]],
+  }, "the main weapon stays, the other piece goes back to the bag");
+  for (const job of ["thief", "rogue"]) assert.deepEqual(await page.evaluate(job => window.__presetTest.oldKatars(job), job), {
+    saves: [[1201, "shield", true], ["dagger", undefined, true], ["dagger", "shield", true]],
+    presets: [[1201, "shield", 1], ["dagger", undefined, 1], ["dagger", "shield", 0]],
+  }, `${job}: a katar goes back to the bag and is never replaced by bare hands`);
+  report.oldKatarSavesAndPresets = true;
 
   await open("preset-bob");
-  // A full browser storage disk must show failure, never a false success.
+  // Presets share the progress database. A full disk shows its warning, and
+  // the next successful write saves everything that was still pending.
+  const diskWarning = page.getByRole("alert").filter({ hasText: "本機存檔寫入失敗" });
   await page.evaluate(() => {
-    window.__originalStorageSet = Storage.prototype.setItem;
-    Storage.prototype.setItem = function(key, value) {
-      if (key.endsWith("presets.v1")) throw new DOMException("Storage full", "QuotaExceededError");
-      return window.__originalStorageSet.call(this, key, value);
-    };
+    window.__originalPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
   });
   await page.locator("#ps-list [data-save='1']").click();
-  await page.locator("#ps-note .error").waitFor();
-  assert.equal(await page.locator("#ps-list [data-load='1']").count(), 0);
-  assert.equal((await page.evaluate(() => window.__presetTest.list("preset-bob"))).length, 1);
-  await page.evaluate(() => { Storage.prototype.setItem = window.__originalStorageSet; });
+  await diskWarning.waitFor();
+  await page.evaluate(() => { IDBObjectStore.prototype.put = window.__originalPut; });
+  await page.locator("#ps-list [data-save='2']").click();
+  await diskWarning.waitFor({ state: "detached" });
+  assert.equal((await page.evaluate(() => window.__presetTest.list("preset-bob"))).length, 3);
   await close();
+  const stored = () => page.evaluate(async () => {
+    const { progressStorage } = await import("./save-storage.js");
+    await progressStorage.flush();
+    return JSON.parse(progressStorage.getItem("ro-survivors.characters.v1")).find(hero => hero.id === "preset-bob").presets;
+  });
+  const browserCopy = () => page.evaluate(() => localStorage.getItem("ro-survivors.presets.v1"));
+  // A hero loaded before its presets changed must not write the old list back.
+  // Older sites also rely on the game keeping fields that it does not know.
+  const old = await stored();
+  assert.equal(old.length, 3);
+  assert.deepEqual(await page.evaluate(() => window.__presetTest.staleHero("preset-bob")), [4, [1]]);
+  report.staleHeroKeepsPresets = true;
+  // Presets saved before they joined the character move over once.
+  await page.evaluate(old => {
+    window.__presetTest.older("preset-bob");
+    localStorage.setItem("ro-survivors.presets.v1", JSON.stringify({ "preset-bob": old }));
+  }, old);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await ready();
+  assert.deepEqual(await stored(), old);
+  await page.waitForFunction(() => localStorage.getItem("ro-survivors.presets.v1") === null);
+  report.oldBrowserCopyMoved = true;
   await page.evaluate(() => window.__presetTest.reset());
-  assert.equal(await page.evaluate(() => localStorage.getItem("ro-survivors.presets.v1")), null);
+  assert.deepEqual(await page.evaluate(() => window.__presetTest.list("preset-bob")), []);
+  await page.evaluate(() => localStorage.setItem("ro-survivors.presets.v1", "{broken"));
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await ready();
   await page.evaluate(() => {
     window.__presetTest.make("preset-online", 0);
-    localStorage.setItem("ro-survivors.presets.v1", "{broken");
     window.__presetTest.open("preset-online");
   });
   await page.locator("#ps-note").getByText(/無法讀取此瀏覽器/).waitFor();
@@ -300,7 +360,7 @@ try {
     ["POST", "presets/rename", {char: "hero one", slot: 1, name: "Boss"}],
     ["POST", "presets/forget", {char: "hero one"}],
   ]);
-  assert.equal(await page.evaluate(() => localStorage.getItem("ro-survivors.presets.v1")), "{broken");
+  assert.equal(await browserCopy(), "{broken");
   report.serverModeUnchanged = true;
   assert.deepEqual(report.errors, []);
   console.log("Standalone preset browser checks passed:", JSON.stringify(report));

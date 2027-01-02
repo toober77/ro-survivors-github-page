@@ -25,10 +25,13 @@ window.phoneFixture = {
   rememberTitle() { this.title = H.bgmEl; },
   sameTitle() { return this.title === H.bgmEl; },
   motion() { return { ...W.touchMove, playerY: W.player.y, walking: !!W.movePath }; },
+  camera() { return [ut.targetYaw, ut.targetZoom]; },
   step() { Es.ticker.update(Es.ticker.lastTime+40); },
   addDetails() {
     W.runItems.slots.set("potion",{item:"p_hp",quality:1,vals:[.15]});
     W.addBuff("slow",.1,20,"bash");
+    W.stats.ext.xmasHowl = 1;
+    W.xmasHowlReadyAt = W.time + 60;
     yt.update();
   },
   populate() {
@@ -50,6 +53,31 @@ window.phoneFixture = {
   },
   resize() { Es.resize(); yt.update(); W.renderWorld(); Es.render(); }
 };`;
+
+// Replay a partially lost pinch in both engines, including WebKit without CDP.
+async function checkInterruptedPinch(page) {
+  const result = await page.evaluate(() => {
+    const target = document.querySelector("#stage canvas:last-child");
+    const send = (type, touches, changedTouches = touches) => target.dispatchEvent(Object.assign(
+      new Event(type, {bubbles:true, cancelable:true}), {touches, changedTouches, targetTouches:touches}));
+    const left = {target, identifier:1, clientX:100, clientY:360};
+    const right = {target, identifier:2, clientX:260, clientY:360};
+    const before = window.phoneFixture.camera();
+    send("touchstart", [left]);
+    send("touchstart", [left, right], [right]);
+    // The right finger vanished without a touchend. Only the left one moves.
+    send("touchmove", [{...left, clientY:440}]);
+    const after = window.phoneFixture.camera();
+    // A fresh drag may reuse the previous contact's identifier.
+    send("touchstart", [left]);
+    send("touchmove", [{...left, clientY:300}]);
+    const steering = !document.querySelector("#touch-ui .joy-base").classList.contains("hidden");
+    send("touchcancel", [], [left]);
+    return {before, after, steering};
+  });
+  assert.deepEqual(result.after, result.before, "One remaining finger cannot move the camera");
+  assert.ok(result.steering, "A new swipe with a reused identifier can steer");
+}
 
 // Real touch sequences exercise browser hit testing, native clicks and the game's joystick.
 async function checkBattleDrags(page) {
@@ -98,6 +126,40 @@ async function checkBattleDrags(page) {
   assert.equal(await page.locator(".phone-hint").isVisible(), false);
   assert.equal(await page.locator("#battle-auto-title").getAttribute("aria-expanded"), "false");
   assert.equal(await page.locator('[data-battle-control="speed"]').textContent(), "1×");
+
+  // Lose a release, then start a completely new one-finger drag.
+  const camera = () => page.evaluate(() => window.phoneFixture.camera());
+  const view = await camera();
+  const left = {x:90, y:400, id:1}, right = {x:260, y:400, id:2};
+  const missRelease = async () => {
+    await page.evaluate(() => window.addEventListener("touchend", e => e.stopImmediatePropagation(),
+      {capture:true, once:true}));
+    await send("touchEnd");
+  };
+  await send("touchStart", left);
+  await send("touchMove", {...left, y:340});
+  await missRelease();
+  await send("touchStart", right);
+  await send("touchMove", {...right, y:470});
+  assert.deepEqual(await camera(), view, "A missed release must not turn the next drag into a camera gesture");
+  assert.ok((await motion()).y > 0, "The new finger takes over the joystick");
+  await missRelease();
+  await drag(item, skill.y);
+  assert.deepEqual(await camera(), view, "HUD drags also recover after a missed release");
+
+  await send("touchStart", left);
+  await send("touchMove", {...left, y:340});
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal((await motion()).y, 0, "Losing focus releases the joystick");
+  assert.equal(await stick.isVisible(), false);
+  await send("touchCancel");
+
+  await send("touchStart", left, right);
+  await send("touchMove", left, {...right, x:300, y:480});
+  const [yaw, zoom] = await camera();
+  assert.notEqual(yaw, view[0], "Two fingers can still rotate the camera");
+  assert.notEqual(zoom, view[1], "Two fingers can still zoom");
+  await send("touchEnd");
   await client.detach();
 }
 
@@ -300,6 +362,7 @@ try {
   assert.equal(await page.evaluate(()=>window.phoneFixture.track()),"prontera");
   await fit("#chat-toggle","#lobby-town","#lobby-switch","#lobby-options","#lobby-quick");
   await shot("plaza");
+  await checkInterruptedPinch(page);
   await tap("#chat-toggle");
   await page.locator("#lobby-chat:not(.collapsed)").waitFor();
   await tap("#chat-toggle");
@@ -309,6 +372,7 @@ try {
   await page.locator("#sp-play:enabled").waitFor();
   assert.equal(await page.evaluate(()=>window.phoneFixture.track()),"title");
   await page.evaluate(()=>window.phoneFixture.battle());
+  await checkInterruptedPinch(page);
   if (!useWebkit) await checkBattleDrags(page);
   assert.equal(await page.evaluate(()=>window.phoneFixture.track()),"field");
   if (!useWebkit) {
@@ -395,7 +459,23 @@ try {
   }
   await checkToggle(empty,page.locator(".phone-hint"));
   await page.evaluate(()=>window.phoneFixture.addDetails());
-  for (const slot of [skill,potion,buff]) await checkToggle(slot);
+  const card='[data-card-cooldown="4324"]', cardToggle="#card-cooldowns-toggle";
+  for (const slot of [skill,potion,buff,card]) await checkToggle(slot);
+  const buffBefore = await bounds(buff);
+  for (const selector of [card, cardToggle]) {
+    const box = await bounds(selector);
+    assert.deepEqual([box.width, box.height], [buffBefore.width, buffBefore.height], selector+" matches the phone buff icons");
+  }
+  await tap(card);
+  await tap(cardToggle);
+  assert.equal(await tip.isVisible(),false);
+  assert.equal(await page.locator(card).isVisible(),false);
+  assert.ok(await page.locator(buff).isVisible());
+  const buffAfter = await bounds(buff);
+  assert.ok(buffAfter.x < buffBefore.x || buffAfter.y < buffBefore.y, "Buffs fill the space left by cards");
+  await checkToggle(buff);
+  await tap(cardToggle);
+  assert.ok(await page.locator(card).isVisible());
   await tap(skill);
   const skillText=await tip.innerText();
   await page.waitForTimeout(1100);

@@ -23,7 +23,7 @@
 
 格式：`<上游版本>+hy.<N>`
 
-- 目前版本：`2.14.1+hy.1`（上游 2.14.1 ＋ fork 第 1 次修改）。
+- 目前版本：`2.18.1+hy.1`（上游 2.18.1 ＋ fork 第 1 次修改）。
 - 在同一個上游版本上再做一次 fork 修改時，N 加 1，例如 `1.6.0+hy.2`。
 - 合併新的上游版本時，N 從 1 重新算，例如上游升到 1.6.1 就變成 `1.6.1+hy.1`。
 - 如果只是合併上游、fork 本身沒有新修改，仍然用 `+hy.1`，讓版號和上一版不同。
@@ -89,7 +89,7 @@
 | `tests/standalone-pt-br.test.mjs` | 上游 2.7／2.8 的測試。fork 做了最小調整，讓它接受 fork 版號 `+hy.N` 和 `[自訂]` 說明（見 3.5）。 |
 | `tests/standalone-news.test.mjs` | 最小放寬：略過 `[自訂]` 行的多語標籤檢查。 |
 | `tests/guide.test.mjs` | 最小放寬：查詢圖書館員更新紀錄時去掉版號的 `+hy.N` 後綴。 |
-| `tests/startup-browser.mjs` | 最小放寬：首頁解碼位元組上限由 `9_150_000` 放寬至 `9_180_000`（+30 KB，反映內嵌 `fetch-retry.js`、`save-transfer.js` Gist hook 與自訂更新說明的固定體積；上游本身已達 9,142,371）。 |
+| `tests/startup-browser.mjs` | 最小放寬：首頁解碼位元組上限由 `9_150_000` 放寬至 `9_230_000`（+30 KB，反映內嵌 `fetch-retry.js`、`save-transfer.js` Gist hook 與自訂更新說明的固定體積；上游本身已達 9,142,371）。 |
 | `tests/startup-recovery-browser.mjs` | 上游 2.0 的測試。fork 在 `verifyBattleRecovery` 加了一段 `addInitScript`：攔截 `window.fetch` 的設定，如果遊戲裝上 fork 的重試包裝（帶 `__roOriginalFetch`），就改回原本的 `fetch`。原因是這個測試要故意讓素材請求失敗 2 次來檢查遊戲自己的錯誤對話框，而 fork 的自動重試會把這些失敗吃掉。2.2.0 把 `fetch-retry.js` 改成內嵌後，原本「把 `fetch-retry.js` 換成空檔」的做法失效，所以改成這個做法。 |
 
 ### 3.5 上游 2.8 新增的巴西葡萄牙文更新說明與 fork 版號
@@ -164,3 +164,4 @@ git diff <上游 commit> HEAD --stat
 | 2026-12-23 | 2.8.0 | 合併上游 2.8.0（`daa21bbf`，含 2.7.0、2.8.0），合併 commit `58e382a0`。衝突檔案只有 `release.json`（取上游後套 fork 版號 `2.8.0+hy.1` 與 `[自訂]` 行）。`index.html`、`save-transfer.js`、`package.json`、`README.md` 自動合併成功，fork 的內嵌 `fetch-retry`、3 個雲端按鈕、Gist 延遲載入、「直接匯入（不備份）」、`serve_local.py` CSP、`test:cloud` 都保留。上游 2.7 改了 `save-storage.js`（寫入失敗時重新開啟 IndexedDB 再試一次，新增 `progressSaved()` 給更新前檢查用）和官方 `cloud-save.js`（進度還沒寫入磁碟前不記錄同步版本），但沒改 `save-transfer.js`，fork 的匯入和 Gist 程式透過 `progressStorage` 讀寫，自動受惠於寫入重試，不需調整。上游把首頁請求數上限從 127 提高到 130，fork 實測 130/130。上游新增巴西葡萄牙文更新說明，`npm test` 有 2 個 `tests/standalone-pt-br.test.mjs` 測試因 fork 版號和 `[自訂]` 行失敗，已在 `release.json` 補上 `[Personalizado]` 葡萄牙文行並最小調整該測試（見 3.5）。核心測試：`npm test` 1284/1284、`test:cloud` 17/17 加瀏覽器檢查通過、fetch-retry 9/9、`test:startup` 通過（130/130）。 |
 | 2026-12-25 | 2.8.0+hy.2 | 改善 Gist 雲端存檔 UX：新增獨立檔案 `save-cloud-ui.js`（延遲載入，不改 `index.html` 與 `standalone-content.css`），包含：(1) 上傳雲端時按鈕轉圈／進度條鎖定與上傳進度視窗；(2) 雲端下載改為單次確認直接覆蓋（不提示本機備份），檔案匯入維持先備份；(3) 進入遊戲城鎮畫面（`#lobby-ui`）後在右上角顯示 `Restore` 按鈕（有設定 token 才顯示，桌機與手機版皆避開原有按鈕），點擊顯示雲端存檔時間，確認後覆蓋並自動回到當前角色。同步更新 `release.json`（含 `pt-BR`）與 `tests/save-cloud.test.mjs`、`tests/save-cloud-browser.mjs`。 |
 | 2026-12-29 | 2.14.1 | 合併上游 2.14.1（`c28f0df4`，含 2.9.0～2.14.1 共 338 個 commit）。僅 `release.json` 發生衝突（取上游 2.14.1 後套 fork 版號 `2.14.1+hy.1` 與 `[自訂]` 行）；`index.html`、`save-transfer.js`、`standalone-content.css`、`serve_local.py`、`package.json`、`README.md`、`tests/standalone-pt-br.test.mjs` 全部自動合併成功。上游將多語更新說明拆至 `release-translations.json`，已把 `2.14.1` 鍵改為 `2.14.1+hy.1` 並補上 `en`/`es`/`pt-BR`/`ja` 的 fork 說明行。確認 `#lobby-ui`、`#lobby-actions`、`#lobby-options`、`#lobby-pvp-build`、`#charselect`、`#slots .slot[data-i]`、`progressStorage` 與手機版 `--ph-top`/`--ph-right` 皆相容，`save-cloud.js`、`save-cloud-ui.js`、`fetch-retry.js` 不需改動。因 fork 版號、`[自訂]` 標籤與首頁解碼位元組上限（上游已用到 9,142,371 / 9,150,000，fork 約 9,171,728），對 `tests/standalone-news.test.mjs`、`tests/guide.test.mjs`、`tests/startup-browser.mjs` 做了最小放寬。核心測試全部通過：首頁請求數 142/142。 |
+| 2027-01-02 | 2.18.1 | 合併上游 2.18.1（`23a8ede4`，含 2.15.0～2.18.1 共 267 個 commit）。共 3 個檔案衝突：`release.json`（取上游 2.18.1 並套用 `2.18.1+hy.1` 與 `[自訂]` 行）、`release-translations.json`（將 `2.18.1` 鍵改為 `2.18.1+hy.1` 並於 `en`/`es`/`pt-BR`/`ja` 開頭補上 fork 說明行）、`tests/startup-browser.mjs`（上游將解碼位元組上限調至 9,200,000，fork 實測為 9,205,881，故放寬 +30 KB 至 `9_230_000`）。`index.html`、`save-transfer.js`、`standalone-content.css`、`standalone-phone.js`、`serve_local.py`、`package.json` 等皆自動合併成功；`#lobby-ui` 等城鎮 DOM 與 API 均相容，`save-cloud.js`、`save-cloud-ui.js`、`fetch-retry.js` 不需修改。核心測試全數通過：`npm test` 1887/1892（5 略過，0 失敗）、`test:cloud` 18/18 含瀏覽器檢查、`fetch-retry` 9/9、`test:startup` 通過（首頁請求數 147/148，解碼位元組 9,205,881/9,230,000）。 |

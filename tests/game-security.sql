@@ -1,6 +1,38 @@
 -- Run only in a disposable database with the game migrations installed.
 begin;
 set local plpgsql.check_asserts = on;
+-- Checkpoint sizing uses the serialized UTF-8 length, including unknown
+-- fields. Amount validation must reject fractions before casting to int.
+do $$
+declare
+  doc jsonb := '{"format":"ro-survivors-save","version":1,"data":{"ro-survivors.characters.v1":[],"extra":"裝備"}}';
+  invalid jsonb;
+begin
+  assert ro_guard.checked_backup_bytes(doc)=octet_length(doc::text);
+  assert ro_guard.amount(null,99,1)=1 and ro_guard.amount('99.00',99)=99;
+  -- Only the per-stash Kafra balance threshold changed. A legacy total
+  -- across the shared account and multiple characters can exceed int4.
+  assert ro_guard.inventory('{
+    "ro-survivors.account.v1":{"kafra":1000000000,"dust":100000000},
+    "ro-survivors.characters.v1":[{"kafra":1000000000},{"kafra":999999999}]
+  }')->'stock' = '{"kafra":2999999999,"dust":100000000}'::jsonb;
+  foreach invalid in array array['{"kafra":1000000001}'::jsonb,'{"dust":100000001}'] loop
+    begin
+      perform ro_guard.inventory(jsonb_build_object('ro-survivors.account.v1',invalid));
+      raise exception 'Accepted excess balance %',invalid;
+    exception when sqlstate 'PT422' then assert sqlerrm='Invalid asset amount';
+    end;
+  end loop;
+  foreach invalid in array array['0.001'::jsonb,'-1','100','"1"','null','false','{}','[]'] loop
+    begin
+      perform ro_guard.amount(invalid,99);
+      raise exception 'Accepted invalid amount %',invalid;
+    exception when sqlstate 'PT422' then assert sqlerrm='Invalid asset amount';
+    end;
+  end loop;
+end;
+$$;
+
 do $$
 declare
   player uuid := gen_random_uuid();
@@ -99,6 +131,8 @@ begin
     {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"kafra":"4"}}},
     {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"cards":[]}}},
     {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"cards":{"__proto__":1}}}},
+    {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"materials":{"constructor":1}}}},
+    {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"unlocks":[{"prototype":1}]}}},
     {"data":{"ro-survivors.characters.v1":[],"ro-survivors.account.v1":{"inventory":{}}}},
     {"data":{"ro-survivors.characters.v1":[],"ro-survivors.run.v1.a":{"runCards":{}}}}
   ]') loop
@@ -136,6 +170,74 @@ begin
   end;
   reset role;
   assert not exists(select from ro_guard.replacements where owner_id=player);
+end;
+$$;
+
+-- A large shared bag must remain intact, including items beyond the
+-- advisory 5,000-gear threshold. Exercise validation with little work_mem.
+do $$
+declare
+  player uuid := gen_random_uuid();
+  lease uuid;
+  head uuid;
+  doc jsonb := '{"format":"ro-survivors-save","version":1,"data":{
+    "ro-survivors.characters.v1":[{"id":"hero","slot":0}],
+    "ro-survivors.account.v1":{},
+    "ro-survivors.run.v1.hero":{"runCards":[],"runLoot":[]}}}';
+  dense jsonb;
+  totals jsonb;
+begin
+  select jsonb_set(doc,'{data,ro-survivors.account.v1,inventory}',
+    jsonb_agg(jsonb_build_object('uid','gear_'||i,'itemId',1101,'cards','[4001,null]'::jsonb) order by i))
+    into doc from generate_series(1,8000) i;
+  -- Fewer, larger items also go through both advisory inventory scans.
+  select jsonb_set(doc->'data','{ro-survivors.account.v1,inventory}',
+    jsonb_agg(jsonb_build_object('uid','dense_'||i,'itemId',1101,'cards','[4001,null]'::jsonb,
+      'refine',2,'note',repeat('x',768)))) into dense from generate_series(1,128) i;
+  set local work_mem='64kB';
+  if current_setting('is_superuser')='on' then
+    set local temp_file_limit=0;
+  end if;
+  totals := ro_guard.inventory(dense);
+  assert totals#>>'{stock,cards.4001}'='128' and totals->>'refine'='256';
+  assert totals#>>'{ids,dense_128}'='1101';
+  insert into auth.users(id) values(player);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',player,'session_id',gen_random_uuid())::text,true);
+  set local role authenticated;
+  lease := (public.ro_cloud_claim(gen_random_uuid())->>'lease_id')::uuid;
+  head := (public.ro_cloud_commit(lease,null,doc)->>'revision')::uuid;
+  assert head is not null;
+  doc := jsonb_set(doc,'{data,ro-survivors.run.v1.hero,runCards}','[4001]');
+  head := (public.ro_cloud_commit(lease,head,doc)->>'revision')::uuid;
+  -- This flat account has not split yet. Verify pacing first, then expire
+  -- only the test clock so both malformed requests still reach validation.
+  reset role;
+  if to_regclass('ro_guard.legacy_save_pacing') is not null then
+    set local role authenticated;
+    begin
+      perform public.ro_cloud_commit(lease,head,doc);
+      raise exception 'Unpaced unsplit bag';
+    exception when sqlstate 'PT429' then null; end;
+    reset role;
+    update ro_guard.legacy_save_pacing set next_at='-infinity' where owner_id=player;
+    assert found;
+  end if;
+  set local role authenticated;
+  begin
+    perform public.ro_cloud_commit(lease,head,jsonb_set(doc,
+      '{data,ro-survivors.account.v1,inventory,7999,cards}','["bad"]'));
+    raise exception 'Invalid last item accepted';
+  exception when sqlstate 'PT422' then null;
+  end;
+  begin
+    perform public.ro_cloud_commit(lease,head,jsonb_set(doc,'{data,ro-survivors.run.v1.hero,runLoot}','[{}]'));
+    raise exception 'Invalid run accepted';
+  exception when sqlstate 'PT422' then null;
+  end;
+  assert (select revision=head and save=doc from public.ro_cloud_saves);
+  reset role;
+  assert exists(select from ro_guard.save_rejections where owner_id=player
+    and outcome='warning' and reason='Invalid inventory');
 end;
 $$;
 rollback;
